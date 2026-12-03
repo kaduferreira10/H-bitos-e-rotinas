@@ -26,6 +26,8 @@ export function createApp({ env, auth, services }: AppDeps) {
   app.use("*", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: { code: "TOO_LARGE", message: "Requisição grande demais" } }, 413) }));
 
   app.get("/health", (c) => c.json({ ok: true }));
+  // Configuração pública para o front (nada sensível)
+  app.get("/config", (c) => c.json({ beta: env.APP_MODE === "beta", emailVerification: env.requireEmailVerification, google: !!env.GOOGLE_CLIENT_ID }));
 
   // Better Auth cuida das próprias rotas (inclui verificação de origem e limite de tentativas)
   app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw));

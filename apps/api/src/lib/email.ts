@@ -22,9 +22,10 @@ export function createMailer(opts: { resendKey?: string | undefined; from?: stri
       },
     };
   }
+  // Desenvolvimento, ou beta sem provedor: o link vai para o log do servidor (só o dono do projeto vê).
   return {
     async send(m) {
-      console.info(`[e-mail de desenvolvimento] ${m.subject} → ${m.to}\n  ${m.link}`);
+      console.info(`[e-mail não enviado: sem provedor] ${m.subject} → ${m.to}\n  ${m.link}`);
     },
   };
 }

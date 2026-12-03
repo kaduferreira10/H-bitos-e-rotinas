@@ -8,7 +8,7 @@ const PORT = process.env.LOCAL_DB_PORT ?? "54329";
 export const APP_URL = "http://localhost:5173";
 export const OWNER_URL = process.env.TEST_DATABASE_URL_OWNER ?? `postgresql://postgres@localhost:${PORT}/app`;
 
-export function createTestApp() {
+export function createTestApp(overrides: Record<string, string> = {}) {
   const kek = randomBytes(32);
   const ctx = bootstrap({
     NODE_ENV: "test",
@@ -18,6 +18,7 @@ export function createTestApp() {
     DATABASE_URL_APP: process.env.TEST_DATABASE_URL_APP ?? `postgresql://app_runtime:local-dev-only@localhost:${PORT}/app`,
     BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
     DATA_KEK_V1: kek.toString("base64"),
+    ...overrides,
   });
   const owner = new pg.Pool({ connectionString: OWNER_URL, max: 2 });
   const outbox = ctx.mailer.outbox as Mail[];

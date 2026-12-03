@@ -17,11 +17,20 @@ const schema = z.object({
   EMAIL_FROM: z.string().optional(),
   DELETION_LEDGER_URL: z.url().optional(),
   DELETION_LEDGER_TOKEN: z.string().optional(),
+  // Modo beta: cadastro só para e-mails convidados; e-mail e registro externo de exclusões opcionais
+  APP_MODE: z.enum(["standard", "beta"]).default("standard"),
+  BETA_ALLOWED_EMAILS: z.string().optional(), // lista separada por vírgulas
 });
 
 export type Env = z.infer<typeof schema> & {
   /** KEKs por versão (DATA_KEK_V<n>, base64 de 32 bytes) e impressões digitais esperadas (DATA_KEK_V<n>_FPR). */
   keks: Map<number, { key: Buffer; fingerprint: string | undefined }>;
+  /** E-mails convidados (minúsculos). Só existe no modo beta. */
+  betaAllowlist: Set<string> | null;
+  /** Há provedor de e-mail configurado? */
+  emailConfigured: boolean;
+  /** Exigir confirmação de e-mail no cadastro? (dispensada no beta sem provedor: só convidados entram) */
+  requireEmailVerification: boolean;
 };
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -40,10 +49,17 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     if (key.length !== 32) throw new Error(`${name} deve ter 32 bytes em base64`);
     keks.set(Number(m[1]), { key, fingerprint: source[`${name}_FPR`] });
   }
-  if (parsed.data.NODE_ENV === "production") {
-    if (!parsed.data.RESEND_API_KEY || !parsed.data.EMAIL_FROM)
+  const d = parsed.data;
+  const emailConfigured = !!(d.RESEND_API_KEY && d.EMAIL_FROM);
+  const beta = d.APP_MODE === "beta";
+  const betaAllowlist = beta
+    ? new Set((d.BETA_ALLOWED_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean))
+    : null;
+  if (beta && betaAllowlist!.size === 0) throw new Error("No modo beta, BETA_ALLOWED_EMAILS precisa ter ao menos um e-mail");
+  if (d.NODE_ENV === "production") {
+    if (!beta && !emailConfigured)
       throw new Error("Em produção é obrigatório configurar o envio de e-mail (RESEND_API_KEY e EMAIL_FROM)");
-    if (parsed.data.DB_DRIVER !== "neon") throw new Error("Em produção use DB_DRIVER=neon");
+    if (d.DB_DRIVER !== "neon") throw new Error("Em produção use DB_DRIVER=neon");
   }
-  return { ...parsed.data, keks };
+  return { ...d, keks, betaAllowlist, emailConfigured, requireEmailVerification: !(beta && !emailConfigured) };
 }

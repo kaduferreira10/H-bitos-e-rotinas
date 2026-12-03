@@ -1,6 +1,7 @@
 // Better Auth — conecta como app_auth. Sessões no banco (revogáveis), cookie httpOnly assinado.
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { APIError } from "better-auth/api";
 import { v7 as uuidv7 } from "uuid";
 import type { PrismaClient } from "@app/db";
 import type { Env } from "./env.ts";
@@ -21,7 +22,7 @@ export function createAuth(deps: { env: Env; authDb: PrismaClient; mailer: Maile
     database: prismaAdapter(authDb, { provider: "postgresql" }),
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: true,
+      requireEmailVerification: env.requireEmailVerification,
       minPasswordLength: 10,
       maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
@@ -31,7 +32,7 @@ export function createAuth(deps: { env: Env; authDb: PrismaClient; mailer: Maile
       },
     },
     emailVerification: {
-      sendOnSignUp: true,
+      sendOnSignUp: env.requireEmailVerification,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
         await mailer.send({ to: user.email, subject: "Confirme seu e-mail", link: url,
@@ -59,7 +60,17 @@ export function createAuth(deps: { env: Env; authDb: PrismaClient; mailer: Maile
       },
     },
     databaseHooks: {
-      user: { create: { after: async (user) => { await audit("auth.sign_up", user.id); } } },
+      user: {
+        create: {
+          // Modo beta: só e-mails convidados criam conta (vale também para o login com Google)
+          before: async (user) => {
+            if (env.betaAllowlist && !env.betaAllowlist.has(user.email.toLowerCase()))
+              throw new APIError("FORBIDDEN", { message: "Cadastro disponível só para convidados durante o beta", code: "BETA_INVITE_ONLY" });
+            return { data: user };
+          },
+          after: async (user) => { await audit("auth.sign_up", user.id); },
+        },
+      },
       session: { create: { after: async (session) => { await audit("auth.sign_in", session.userId); } } },
     },
     rateLimit: {

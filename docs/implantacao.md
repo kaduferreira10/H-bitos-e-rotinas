@@ -3,7 +3,7 @@
 > **Estado em 2026-12-03:**
 > - **`dev` (`br-round-river-b6mfag64`): migrada.** `0001_init` foi aplicada e as senhas de `app_auth` e `app_runtime` foram definidas (passos 1.1 a 1.3 abaixo).
 > - **`production`: não foi tocada.**
-> - Falta o projeto na Vercel (passo 2) e a validação do primeiro deploy (passo 3).
+> - Falta o projeto na Vercel (passo 2, ou o atalho **beta** da seção 2.1) e a validação do primeiro deploy (passo 3).
 
 ### Registro da migração da `dev`
 
@@ -54,6 +54,34 @@
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | opcional 🔒; no front, `VITE_GOOGLE_ENABLED=true` |
 
 A API **recusa iniciar** se faltar algo obrigatório ou se a KEK não conferir com a impressão digital (teste C-06).
+
+### 2.1 Atalho: modo beta (só convidados)
+
+Serve para colocar o app no ar na branch `dev` **sem** provedor de e-mail nem destino externo para o registro de exclusões. Use só com pessoas convidadas e conhecidas.
+
+| Variável | Valor |
+|---|---|
+| `NODE_ENV` | `production` |
+| `APP_MODE` | `beta` |
+| `BETA_ALLOWED_EMAILS` | e-mails convidados, separados por vírgula (a API não sobe com a lista vazia) |
+| `APP_URL` | URL que a Vercel der ao projeto (ex.: `https://<projeto>.vercel.app`), sem barra no final |
+| `DB_DRIVER` | `neon` |
+| `DATABASE_URL_AUTH` | string **pooled** do `app_auth` na branch `dev` 🔒 |
+| `DATABASE_URL_APP` | string **pooled** do `app_runtime` na branch `dev` 🔒 |
+| `BETTER_AUTH_SECRET` | 32+ bytes aleatórios 🔒 |
+| `DATA_KEK_CURRENT_VERSION` | `1` |
+| `DATA_KEK_V1` | de `node scripts/new-kek.mjs` 🔒 |
+| `DATA_KEK_V1_FPR` | impressão digital da mesma execução |
+
+O que muda no beta, e o custo de cada escolha:
+
+- **Cadastro:** só os e-mails da lista. Os outros recebem 403 `BETA_INVITE_ONLY` e nenhuma conta é criada (há teste automatizado).
+- **Sem confirmação de e-mail:** quem está na lista entra direto após o cadastro. Enquanto não houver provedor, a posse do e-mail **não é verificada**. A lista reduz o risco, mas não o elimina.
+- **Esqueci a senha:** o link vai para os **logs da função na Vercel** (linha `[e-mail não enviado: sem provedor]`). Você copia e repassa à pessoa por um canal seu. O link fica visível para quem tem acesso aos logs do projeto.
+- **Registro de exclusões:** vai para os logs da Vercel (linha `[registro-de-exclusoes]`, só UUID e data). A **retenção de logs da Vercel é curta** (horas, conforme o plano). Copie essas linhas para um lugar seu após cada exclusão, ou o registro se perde, e com ele a garantia de reaplicar exclusões após uma restauração (C-04).
+- Uma faixa "Beta" aparece no topo de todas as telas.
+
+Para sair do beta: configure `RESEND_API_KEY`/`EMAIL_FROM` e `DELETION_LEDGER_URL`/`TOKEN` e troque `APP_MODE` para `standard` (ou remova a variável).
 
 ## 3. Primeiro deploy em `dev`: o que validar
 

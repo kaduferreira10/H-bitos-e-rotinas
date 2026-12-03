@@ -146,3 +146,13 @@ export function Spinner() {
 }
 
 export { cx };
+
+/** Aviso de versão de testes, exibido quando o servidor está no modo beta. */
+export function BetaBanner({ beta }: { beta?: boolean }) {
+  if (!beta) return null;
+  return (
+    <div role="note" className="bg-amber-100 px-4 py-2 text-center text-xs text-amber-900">
+      <strong className="font-semibold">Beta</strong> · versão de testes para convidados. Pode ter instabilidades; você pode exportar seus dados a qualquer momento em Conta.
+    </div>
+  );
+}

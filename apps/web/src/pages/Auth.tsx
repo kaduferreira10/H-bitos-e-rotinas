@@ -1,12 +1,16 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { authClient, signIn, signUp } from "../lib/auth";
-import { Button, Card, ErrorText, TextInput } from "../components/ui";
+import { useAppConfig } from "../lib/config";
+import { BetaBanner, Button, Card, ErrorText, TextInput } from "../components/ui";
 
 const GOOGLE = import.meta.env.VITE_GOOGLE_ENABLED === "true";
 
 function Shell({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
+  const config = useAppConfig();
   return (
+    <>
+    <BetaBanner beta={config.data?.beta} />
     <div className="flex min-h-dvh items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center gap-2">
@@ -17,6 +21,7 @@ function Shell({ title, children, footer }: { title: string; children: ReactNode
         {footer ? <div className="mt-4 text-center text-sm text-stone-600">{footer}</div> : null}
       </div>
     </div>
+    </>
   );
 }
 
@@ -66,6 +71,8 @@ export function SignIn() {
 }
 
 export function SignUp() {
+  const navigate = useNavigate();
+  const config = useAppConfig();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -79,7 +86,12 @@ export function SignUp() {
     setBusy(true); setError(null);
     const { error } = await signUp.email({ name, email, password, callbackURL: "/" });
     setBusy(false);
-    if (error) return setError(error.status === 422 || error.code === "USER_ALREADY_EXISTS" ? "Não foi possível criar a conta com esse e-mail." : messageFor(error.status, error.message));
+    if (error) {
+      if (error.code === "BETA_INVITE_ONLY") return setError("Durante o beta, o cadastro é só para convidados. Peça um convite a quem te indicou o app.");
+      return setError(error.status === 422 || error.code === "USER_ALREADY_EXISTS" ? "Não foi possível criar a conta com esse e-mail." : messageFor(error.status, error.message));
+    }
+    // sem confirmação de e-mail (beta sem provedor), o cadastro já abre a sessão
+    if (config.data && !config.data.emailVerification) return navigate("/", { replace: true });
     setSent(true);
   }
 
@@ -105,6 +117,7 @@ export function SignUp() {
 }
 
 export function ForgotPassword() {
+  const config = useAppConfig();
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -116,7 +129,9 @@ export function ForgotPassword() {
   }
   return (
     <Shell title="Recuperar senha" footer={<Link className="font-medium text-brand-700" to="/entrar">Voltar para entrar</Link>}>
-      {done ? <p className="text-sm text-stone-700">Se existir uma conta com esse e-mail, você vai receber um link para criar uma nova senha.</p> : (
+      {done && config.data && !config.data.emailVerification ? (
+        <p className="text-sm text-stone-700">Pedido registrado. Durante o beta o app ainda não envia e-mails: avise quem te convidou, e a pessoa te repassa o link para criar a nova senha.</p>
+      ) : done ? <p className="text-sm text-stone-700">Se existir uma conta com esse e-mail, você vai receber um link para criar uma nova senha.</p> : (
         <form onSubmit={submit} className="flex flex-col gap-4">
           <TextInput label="E-mail" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
           <Button type="submit" loading={busy}>Enviar link</Button>

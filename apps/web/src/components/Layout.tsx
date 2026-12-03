@@ -5,7 +5,8 @@ import { BarChart3, BookOpen, CalendarCheck, CircleUser, Flame, ListChecks, Repe
 import type { ProfileDTO } from "@app/shared";
 import { api } from "../lib/api";
 import { useSession } from "../lib/auth";
-import { Spinner, cx } from "./ui";
+import { useAppConfig } from "../lib/config";
+import { BetaBanner, Spinner, cx } from "./ui";
 
 const NAV = [
   { to: "/", label: "Hoje", icon: CalendarCheck },
@@ -45,7 +46,10 @@ export function RequireAuth() {
 }
 
 export function AppLayout() {
+  const config = useAppConfig();
   return (
+    <>
+    <BetaBanner beta={config.data?.beta} />
     <div className="mx-auto flex min-h-dvh max-w-5xl">
       <nav aria-label="Principal" className="sticky top-0 hidden h-dvh w-52 shrink-0 flex-col gap-1 border-r border-stone-200 px-3 py-6 md:flex">
         <div className="mb-6 flex items-center gap-2 px-3 text-lg font-semibold"><img src="/icon.svg" alt="" className="size-7" /> app</div>
@@ -70,5 +74,6 @@ export function AppLayout() {
         </div>
       </nav>
     </div>
+    </>
   );
 }
