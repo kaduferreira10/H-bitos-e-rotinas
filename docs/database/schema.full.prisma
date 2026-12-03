@@ -11,7 +11,8 @@
 //  - Referência OBRIGATÓRIA entre entidades do usuário = FK composta (id, user_id)
 //    → o banco impede ligar dados de usuários diferentes.
 //  - Referência OPCIONAL = FK simples + trigger de "mesmo dono" (ver SQL anexo).
-//  - Campos marcados /// @encrypted são cifrados na aplicação (AES-256-GCM).
+//  - Campos marcados /// @encrypted são cifrados na aplicação (AES-256-GCM),
+//    formato "v1.<dek_version>.<nonce>.<ciphertext+tag>" — o banco rejeita texto puro (CHECK).
 //  - Índices parciais e citext são declarados aqui (preview features).
 //  - CHECKs, RLS, papéis e triggers ficam em SQL customizado
 //    (docs/database/constraints-rls.sql), aplicado na mesma migration.
@@ -874,13 +875,16 @@ model BillingEvent {
 // CRIPTOGRAFIA — chave de dados por usuário (envelope encryption)
 // -----------------------------------------------------------------------------
 
-/// DEK (chave de dados) do usuário, cifrada pela KEK (chave mestra fora do banco).
-/// Apagar esta linha torna ilegíveis todos os textos cifrados do usuário,
-/// inclusive em backups e no histórico do Neon (crypto-shredding).
+/// DEK (chave de dados) do usuário, cifrada pela KEK (chave mestra, fora do banco).
+/// wrapped_key (61 bytes, formato v1) = versão(1) || nonce(12) || DEK cifrada(32) || tag GCM(16)
+/// AAD = "app/dek/v1|<user_id>|kek:<kek_version>|dek:<dek_version>"
+/// ATENÇÃO: apagar esta linha NÃO torna ilegíveis as cópias em backups — ver
+/// docs/security/revisao-seguranca.md (exclusão criptográfica).
 model UserDataKey {
   userId     String    @id @map("user_id") @db.Uuid
-  wrappedKey Bytes     @map("wrapped_key") // DEK cifrada com AES-256-GCM pela KEK
-  kekVersion Int       @map("kek_version") @db.SmallInt // qual KEK cifrou (rotação)
+  wrappedKey Bytes     @map("wrapped_key")
+  kekVersion Int       @map("kek_version") @db.SmallInt // qual KEK cifrou esta DEK
+  dekVersion Int       @default(1) @map("dek_version") @db.SmallInt // geração da DEK (rotação por usuário)
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   rotatedAt  DateTime? @map("rotated_at") @db.Timestamptz(3)
 

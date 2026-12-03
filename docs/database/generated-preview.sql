@@ -357,6 +357,7 @@ CREATE TABLE "user_data_keys" (
     "user_id" UUID NOT NULL,
     "wrapped_key" BYTEA NOT NULL,
     "kek_version" SMALLINT NOT NULL,
+    "dek_version" SMALLINT NOT NULL DEFAULT 1,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "rotated_at" TIMESTAMPTZ(3),
 

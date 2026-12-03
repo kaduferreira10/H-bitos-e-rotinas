@@ -7,11 +7,17 @@
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 1. PAPÉIS DA APLICAÇÃO — criados por SQL, NUNCA pelo Console/API/CLI do Neon.
---    (Papéis criados pelo Console/API/CLI entram no neon_superuser, que tem
---     BYPASSRLS e pg_read_all_data — anulariam o RLS.)
---    Senha: definida fora do repositório (senha temporária via SQL em psql e
---    rotação imediata com `neon roles reset-password`, que não altera atributos).
+-- 1. PAPÉIS — criados por SQL, NUNCA pelo Console/API/CLI do Neon.
+--    Papéis criados pelo Console/API/CLI entram no neon_superuser, que tem
+--    BYPASSRLS, pg_read_all_data e pg_write_all_data (docs oficiais do Neon).
+--
+--    app_auth      LOGIN    Better Auth: só tabelas de autenticação
+--    app_runtime   LOGIN    API: só tabelas de dados, sempre sob RLS
+--    app_identity  NOLOGIN  dono da função de identidade; lê 5 colunas, nada mais
+--
+--    Senhas: nunca neste arquivo. Senha temporária via psql (não pelo SQL
+--    Editor, que guarda histórico) e rotação imediata com
+--    `neon roles reset-password`, que não altera atributos nem participações.
 -- -----------------------------------------------------------------------------
 DO $$
 BEGIN
@@ -21,40 +27,74 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_runtime') THEN
     CREATE ROLE app_runtime LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_identity') THEN
+    CREATE ROLE app_identity NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
+  END IF;
 END $$;
 
--- Limites de sessão (evitam transações presas segurando conexões)
+-- O papel de migração precisa poder transferir a posse da função para app_identity
+-- (exigência do ALTER FUNCTION ... OWNER TO). Sem herança de privilégios.
+GRANT app_identity TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
+
+-- Limites de sessão (evitam transações presas segurando conexões do pool)
 ALTER ROLE app_runtime SET statement_timeout = '10s';
 ALTER ROLE app_runtime SET idle_in_transaction_session_timeout = '15s';
 ALTER ROLE app_auth    SET statement_timeout = '10s';
 
--- Nada de privilégio implícito no schema
+-- Nenhum privilégio implícito
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO app_auth, app_runtime;
+GRANT USAGE ON SCHEMA public TO app_auth, app_runtime, app_identity;
+DO $$ BEGIN
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());  -- sem tabelas temporárias
+  EXECUTE format('REVOKE CONNECT   ON DATABASE %I FROM PUBLIC', current_database());
+  EXECUTE format('GRANT  CONNECT   ON DATABASE %I TO app_auth, app_runtime', current_database());
+END $$;
+-- Funções criadas no futuro pelo papel de migração não ficam executáveis por PUBLIC
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 -- -----------------------------------------------------------------------------
 -- 2. IDENTIDADE NA CONEXÃO
---    A API executa, no início de cada transação:
---      SELECT set_config('app.session_token', $token, true);   -- true = LOCAL
---    O banco NÃO confia em um user_id enviado pela aplicação: ele mesmo
---    resolve o usuário a partir do token da sessão (válida, não expirada,
---    conta não excluída). app_runtime não tem acesso à tabela sessions,
---    então não consegue descobrir tokens de outras pessoas.
+--
+--    A API, no início de CADA transação (e somente por meio de withUserContext):
+--      SELECT set_config('app.session_token', $1, true);   -- $1 = bind parameter
+--    O terceiro argumento `true` torna o valor LOCAL à transação: ele deixa de
+--    existir no COMMIT/ROLLBACK, inclusive no pooler (PgBouncer, modo transaction).
+--
+--    O banco NÃO aceita um user_id vindo da aplicação: a função abaixo descobre
+--    o usuário a partir do token, consultando `sessions` com os privilégios de
+--    app_identity (SECURITY DEFINER). app_runtime não tem nenhum privilégio
+--    sobre `sessions` ou `users`; só pode EXECUTAR a função.
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION current_app_user_id() RETURNS uuid
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = pg_catalog, public
-AS $$
+CREATE SCHEMA IF NOT EXISTS app_private;
+REVOKE ALL ON SCHEMA app_private FROM PUBLIC;
+GRANT USAGE ON SCHEMA app_private TO app_runtime, app_identity;
+GRANT CREATE ON SCHEMA app_private TO app_identity;   -- exigido para ser dono de função no schema
+
+-- O que app_identity enxerga: exatamente 5 colunas, somente leitura.
+GRANT SELECT (token, user_id, expires_at) ON public.sessions TO app_identity;
+GRANT SELECT (id, deleted_at)             ON public.users    TO app_identity;
+
+CREATE OR REPLACE FUNCTION app_private.current_app_user_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp        -- nada resolvido por search_path do chamador
+AS $fn$
   SELECT s.user_id
-    FROM public.sessions s
-    JOIN public.users u ON u.id = s.user_id
-   WHERE s.token = NULLIF(current_setting('app.session_token', true), '')
-     AND s.expires_at > now()
-     AND u.deleted_at IS NULL
-$$;
-REVOKE ALL ON FUNCTION current_app_user_id() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION current_app_user_id() TO app_runtime;
--- Sem token, token inválido, expirado ou revogado → NULL → nenhuma linha (falha fechada).
+    FROM public.sessions AS s
+    JOIN public.users    AS u ON u.id = s.user_id
+   WHERE s.token = NULLIF(pg_catalog.current_setting('app.session_token', true), '')
+     AND s.expires_at > pg_catalog.now()     -- sessão expirada → nada
+     AND u.deleted_at IS NULL                -- conta em exclusão → nada
+   LIMIT 1                                    -- token é UNIQUE; LIMIT é só defensivo
+$fn$;
+-- Sessão revogada = linha apagada pelo Better Auth → nada.
+-- Sem token / token vazio / token inexistente → NULL → nenhuma linha passa no RLS.
+
+ALTER FUNCTION app_private.current_app_user_id() OWNER TO app_identity;
+REVOKE ALL ON FUNCTION app_private.current_app_user_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_private.current_app_user_id() TO app_runtime;
 
 -- -----------------------------------------------------------------------------
 -- 3. CHECK CONSTRAINTS
@@ -102,8 +142,22 @@ ALTER TABLE mood_entries
 ALTER TABLE journal_entries
   ADD CONSTRAINT journal_entries_word_count_ck CHECK (word_count >= 0);
 
+-- Colunas cifradas: o banco REJEITA qualquer valor fora do formato de envelope
+-- "v1.<dek_version>.<nonce 12 bytes base64url>.<ciphertext+tag base64url>".
+-- Um bug que tente gravar texto puro falha na hora, em vez de vazar em silêncio.
+ALTER TABLE journal_entries
+  ADD CONSTRAINT journal_entries_content_enc_ck CHECK (content ~ '^v1\.[0-9]{1,5}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$'),
+  ADD CONSTRAINT journal_entries_title_enc_ck   CHECK (title IS NULL OR title ~ '^v1\.[0-9]{1,5}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$');
+ALTER TABLE impulse_events
+  ADD CONSTRAINT impulse_events_notes_enc_ck    CHECK (notes IS NULL OR notes ~ '^v1\.[0-9]{1,5}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$');
+ALTER TABLE mood_entries
+  ADD CONSTRAINT mood_entries_note_enc_ck       CHECK (note IS NULL OR note ~ '^v1\.[0-9]{1,5}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$');
+ALTER TABLE behaviors
+  ADD CONSTRAINT behaviors_motivation_enc_ck    CHECK (motivation IS NULL OR motivation ~ '^v1\.[0-9]{1,5}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$');
+
 ALTER TABLE user_data_keys
-  ADD CONSTRAINT user_data_keys_kek_version_ck CHECK (kek_version >= 1);
+  ADD CONSTRAINT user_data_keys_versions_ck CHECK (kek_version >= 1 AND dek_version >= 1),
+  ADD CONSTRAINT user_data_keys_format_ck   CHECK (octet_length(wrapped_key) = 61 AND get_byte(wrapped_key, 0) = 1);
 
 -- -----------------------------------------------------------------------------
 -- 4. "MESMO DONO" PARA REFERÊNCIA OPCIONAL
@@ -136,7 +190,7 @@ CREATE TRIGGER routine_activities_habit_owner
 
 -- -----------------------------------------------------------------------------
 -- 5. ROW LEVEL SECURITY — tabelas de dados do usuário (app_runtime)
---    (SELECT current_app_user_id()) é avaliado UMA vez por consulta (InitPlan).
+--    (SELECT app_private.current_app_user_id()) é avaliado UMA vez por consulta (InitPlan).
 -- -----------------------------------------------------------------------------
 DO $$
 DECLARE t text;
@@ -152,8 +206,8 @@ BEGIN
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format(
       'CREATE POLICY tenant_isolation ON %I TO app_runtime
-         USING (user_id = (SELECT current_app_user_id()))
-         WITH CHECK (user_id = (SELECT current_app_user_id()))', t);
+         USING (user_id = (SELECT app_private.current_app_user_id()))
+         WITH CHECK (user_id = (SELECT app_private.current_app_user_id()))', t);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO app_runtime', t);
   END LOOP;
 END $$;
@@ -161,10 +215,10 @@ END $$;
 -- Consentimentos: prova legal — o usuário lê, registra e revoga; não apaga
 ALTER TABLE user_consents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_consents FORCE ROW LEVEL SECURITY;
-CREATE POLICY consent_read   ON user_consents FOR SELECT TO app_runtime USING (user_id = (SELECT current_app_user_id()));
-CREATE POLICY consent_insert ON user_consents FOR INSERT TO app_runtime WITH CHECK (user_id = (SELECT current_app_user_id()));
+CREATE POLICY consent_read   ON user_consents FOR SELECT TO app_runtime USING (user_id = (SELECT app_private.current_app_user_id()));
+CREATE POLICY consent_insert ON user_consents FOR INSERT TO app_runtime WITH CHECK (user_id = (SELECT app_private.current_app_user_id()));
 CREATE POLICY consent_revoke ON user_consents FOR UPDATE TO app_runtime
-  USING (user_id = (SELECT current_app_user_id())) WITH CHECK (user_id = (SELECT current_app_user_id()));
+  USING (user_id = (SELECT app_private.current_app_user_id())) WITH CHECK (user_id = (SELECT app_private.current_app_user_id()));
 GRANT SELECT, INSERT ON user_consents TO app_runtime;
 GRANT UPDATE (revoked_at) ON user_consents TO app_runtime;
 
@@ -172,8 +226,8 @@ GRANT UPDATE (revoked_at) ON user_consents TO app_runtime;
 -- (rotação: job futuro; exclusão: cascata ao excluir a conta = crypto-shredding)
 ALTER TABLE user_data_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_data_keys FORCE ROW LEVEL SECURITY;
-CREATE POLICY own_key_read   ON user_data_keys FOR SELECT TO app_runtime USING (user_id = (SELECT current_app_user_id()));
-CREATE POLICY own_key_insert ON user_data_keys FOR INSERT TO app_runtime WITH CHECK (user_id = (SELECT current_app_user_id()));
+CREATE POLICY own_key_read   ON user_data_keys FOR SELECT TO app_runtime USING (user_id = (SELECT app_private.current_app_user_id()));
+CREATE POLICY own_key_insert ON user_data_keys FOR INSERT TO app_runtime WITH CHECK (user_id = (SELECT app_private.current_app_user_id()));
 GRANT SELECT, INSERT ON user_data_keys TO app_runtime;
 
 -- Auditoria: append-only para os dois papéis
@@ -202,19 +256,33 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON users, sessions, accounts, verifications
 --
 -- (b) Papéis da aplicação sem superpoderes e fora do neon_superuser
 -- SELECT r.rolname FROM pg_roles r
---  WHERE r.rolname IN ('app_runtime','app_auth')
+--  WHERE r.rolname IN ('app_runtime','app_auth','app_identity')
 --    AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb
 --         OR pg_has_role(r.rolname, 'neon_superuser', 'MEMBER')
 --         OR pg_has_role(r.rolname, 'pg_read_all_data', 'MEMBER')
 --         OR pg_has_role(r.rolname, 'pg_write_all_data', 'MEMBER'));
 --
--- (c) Papéis da aplicação não são donos de nenhum objeto
+-- (c) Papéis da aplicação não são donos de nenhuma tabela
 -- SELECT c.relname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
---  WHERE r.rolname IN ('app_runtime','app_auth');
+--  WHERE r.rolname IN ('app_runtime','app_auth','app_identity');
 --
 -- (d) Ninguém além do dono tem TRUNCATE (TRUNCATE ignora RLS)
 -- SELECT table_name FROM information_schema.role_table_grants
 --  WHERE grantee IN ('app_runtime','app_auth') AND privilege_type IN ('TRUNCATE','REFERENCES','TRIGGER');
+--
+-- (e) A função de identidade: dona app_identity, SECURITY DEFINER, search_path fixo,
+--     e somente app_runtime pode executá-la (retorna linha se algo estiver errado)
+-- SELECT p.proname FROM pg_proc p
+--  WHERE p.oid = 'app_private.current_app_user_id()'::regprocedure
+--    AND NOT (p.prosecdef
+--             AND pg_get_userbyid(p.proowner) = 'app_identity'
+--             AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+--             AND NOT has_function_privilege('public', p.oid, 'EXECUTE')
+--             AND NOT has_function_privilege('app_auth', p.oid, 'EXECUTE'));
+--
+-- (f) app_runtime e app_auth não podem assumir outros papéis
+-- SELECT m.roleid::regrole, m.member::regrole FROM pg_auth_members m
+--  WHERE m.member IN ('app_runtime'::regrole, 'app_auth'::regrole);
 
 -- -----------------------------------------------------------------------------
 -- 7. DADOS DE REFERÊNCIA — catálogo de emoções (rótulos traduzidos no front)
