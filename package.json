@@ -1,0 +1,22 @@
+{
+  "name": "app",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "db:local": "bash scripts/local-db.sh",
+    "db:generate": "pnpm --filter @app/db generate",
+    "dev": "pnpm -r --parallel --filter @app/api --filter @app/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "check:db": "node scripts/check-db-usage.mjs",
+    "build:vercel": "node scripts/build-vercel.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

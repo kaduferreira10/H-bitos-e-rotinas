@@ -1,6 +1,7 @@
 # Revisão de segurança antes da primeira migration (v3)
 
 > **Status (v3.1, 2026-12-03):** a migration do MVP foi aplicada **somente** numa branch temporária (`tmp-security-tests`, sem dados reais, criada só com o schema e com expiração automática) do projeto do app. Ali rodou a suíte da seção 4.2: resultados na **seção 4.3**. A branch `production` não foi tocada. Nenhum outro projeto foi acessado.
+> **Implementação (2026-12-03):** a API e o front foram construídos sobre este desenho (ver `README.md` e `docs/implantacao.md`). Os testes de integração da API (`apps/api/test/api.test.ts`) repetem, pelo caminho HTTP real da aplicação, a sessão, o IDOR em todos os recursos, a criptografia e a exclusão da conta, contra um PostgreSQL local com a mesma migration.
 > **Regra deste documento:** "**demonstrado**" significa que um teste foi executado e passou. Todo o resto é **desenho**, e precisa ser provado contra um banco real (seção 4).
 
 Arquivos relacionados:
@@ -385,7 +386,7 @@ Rodam numa **branch temporária e descartável**, criada só após sua autoriza�
 | C-03 | ✅ | Exclusão de A pelo `app_auth`: 0 linhas de A nas 17 tabelas, sessões removidas, 2 registros de auditoria anonimizados, DEK removida, B intacto |
 | C-04 | ✅ | Ver abaixo. **Confirma a correção da seção 1:** depois da restauração, os 10.019 registros de A e a DEK cifrada voltaram. A reaplicação do registro de exclusões os removeu de novo (0) |
 | C-05 | ✅ | DEK de B recifrada de V1 para V2; campos cifrados inalterados e legíveis; V1 não abre mais a DEK; 1 DEK ainda em V1 (a de A, antes da exclusão), o que mostra por que a rotação precisa de uma consulta "nenhuma DEK em V1" para terminar |
-| C-06 | ☐ pendente | Depende do código da aplicação (verificação da impressão digital ao iniciar) |
+| C-06 | ✅ (no código) | `KeyRing.fromEnv` recusa iniciar com KEK ausente ou com impressão digital diferente, e exige a impressão digital em produção. Teste unitário em `apps/api/test/unit.test.ts` |
 | C-07 | ✅ | Com outra chave, a DEK não abre (irrecuperável, como esperado). Procedimento em uma transação: KEK V3, nova DEK e marcador cifrado nos 5 campos. Hábitos, registros e humor intactos |
 | C-08 | ◐ parcial | Nenhum token nem texto sensível foi impresso pela suíte. Sentry e logs da aplicação não existem ainda |
 | O-01 | ✅ nas configurações visíveis | `log_min_duration_statement=-1`, `log_statement=none`, `log_parameter_max_length=-1`, `log_parameter_max_length_on_error=0`, `log_min_error_statement=panic`. Com isso o Postgres não registra o texto nem os parâmetros dos comandos, nem em erro. **Não cobre** registros internos da plataforma Neon (risco R-05 rebaixado, não eliminado) |
@@ -413,7 +414,7 @@ Rodam numa **branch temporária e descartável**, criada só após sua autoriza�
 | R-03 | **Perder a KEK = perder os textos cifrados** | Crítico | 2 guardiões, cópia offline, impressão digital, exercício semestral |
 | R-04 | **Tokens de sessão em texto puro em `sessions`** (formato do Better Auth): quem tem `app_auth`, a conexão de migração ou um backup pode se passar por usuários até a sessão expirar | Aceito | Expiração curta (7 dias); "sair de todos os dispositivos" em incidentes; backups com R ≤ 7 dias |
 | R-05 | **O token pode aparecer em logs** se um comando falhar ou demorar | **Rebaixado:** nas configurações visíveis o Postgres não registra comandos nem parâmetros (O-01). Os logs internos da plataforma Neon não foram verificados | Confirmar com o suporte do Neon; repetir O-01 após qualquer mudança de plano ou configuração |
-| R-06 | Um `set_config(..., false)` indevido vazaria a identidade para outra requisição pelo pool. **O banco não consegue impedir isso.** | Mitigado só por código; **não reproduzido** pelo HTTP (P-04), ainda a testar no pooler | `withUserContext` único + lint + P-04 no pooler |
+| R-06 | Um `set_config(..., false)` indevido vazaria a identidade para outra requisição pelo pool. **O banco não consegue impedir isso.** | Mitigado por código: `withUserContext` único em `apps/api/src/db.ts` e a verificação `pnpm check:db` no CI (recusa `set_config` fora de `db.ts` ou sem `true`). **Não reproduzido** pelo HTTP (P-04); falta testar no pooler | P-04 no pooler |
 | R-07 | **Metadados sensíveis não cifrados**: nomes de comportamentos e gatilhos, escalas de humor, horários de impulsos | Decisão pendente | Cifrá-los exigiria "índice cego" (HMAC) para manter a unicidade dos nomes. Ver a decisão 3. |
 | R-08 | Memória do servidor comprometida durante a execução permite decifrar | Inerente | Atualizações, mínimo de dependências, monitoramento |
 | R-09 | Retenção interna da infraestrutura do Neon | Fora do nosso controle | Contrato e DPA do Neon; KMS reduz o impacto |

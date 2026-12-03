@@ -1,0 +1,591 @@
+// =============================================================================
+// MODELO DO MVP (ETAPA 1). Migration: prisma/migrations/0001_init.
+// Alvo final (36 tabelas): schema.full.prisma
+// Nome técnico provisório: "app" (sem identidade de marca).
+// Prisma 7.10.x (estável) · PostgreSQL 18 (Neon)
+//
+// Convenções:
+//  - Modelos em PascalCase, tabelas/colunas em snake_case (@map / @@map).
+//  - IDs UUIDv7 (ordenáveis por tempo, não expõem volume).
+//  - Todo timestamp é TIMESTAMPTZ; datas "do dia do usuário" são DATE local.
+//  - Toda tabela de domínio tem user_id (chave de isolamento / RLS).
+//  - Referência OBRIGATÓRIA entre entidades do usuário = FK composta (id, user_id)
+//    → o banco impede ligar dados de usuários diferentes.
+//  - Referência OPCIONAL = FK simples + trigger de "mesmo dono" (ver SQL anexo).
+//  - Campos marcados /// @encrypted são cifrados na aplicação (AES-256-GCM),
+//    formato "v1.<dek_version>.<nonce>.<ciphertext+tag>" — o banco rejeita texto puro (CHECK).
+//  - Índices parciais e citext são declarados aqui (preview features).
+//  - CHECKs, RLS, papéis e triggers ficam em SQL customizado
+//    (docs/database/constraints-rls.sql), aplicado na mesma migration.
+// =============================================================================
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes", "postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [citext]
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS
+// -----------------------------------------------------------------------------
+
+enum Role {
+  USER
+  SUPPORT
+  ADMIN
+}
+
+enum ConsentType {
+  TERMS
+  PRIVACY
+  SENSITIVE_DATA
+  MARKETING
+}
+
+enum HabitType {
+  BOOLEAN // feito / não feito
+  QUANTITY // meta numérica (ex.: 2 litros, 30 minutos)
+}
+
+enum FrequencyType {
+  DAILY
+  WEEKDAYS // dias específicos (weekdays)
+  TIMES_PER_WEEK // X vezes por semana (times_per_week)
+}
+
+enum HabitLogStatus {
+  DONE
+  PARTIAL
+  SKIPPED // pulado de forma justificada (não quebra sequência)
+}
+
+enum TimeOfDay {
+  MORNING
+  AFTERNOON
+  EVENING
+  NIGHT
+  ANYTIME
+}
+
+enum RoutineRunStatus {
+  IN_PROGRESS
+  COMPLETED
+  PARTIAL
+  SKIPPED
+}
+
+enum ActivityLogStatus {
+  DONE
+  SKIPPED
+}
+
+enum BehaviorGoalType {
+  QUIT // abstinência total
+  REDUCE // reduzir até um limite diário
+}
+
+enum ImpulseOutcome {
+  RESISTED
+  PARTIAL
+  GAVE_IN
+}
+
+enum TriggerCategory {
+  EMOTIONAL
+  THOUGHT
+  SITUATIONAL
+  SOCIAL
+  PHYSICAL
+  ENVIRONMENT
+  TIME
+  OTHER
+}
+
+enum EmotionValence {
+  POSITIVE
+  NEUTRAL
+  NEGATIVE
+}
+
+enum JournalEntryType {
+  FREE
+  DAILY_REFLECTION // no máximo 1 por dia
+  WEEKLY_REVIEW // no máximo 1 por semana (entry_date = início da semana)
+  GRATITUDE
+}
+
+// -----------------------------------------------------------------------------
+// 1. IDENTIDADE E ACESSO (formato Better Auth) — sem RLS, acesso só pelo módulo de auth
+// -----------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  name          String    @db.VarChar(120)
+  email         String    @unique @db.VarChar(254) // Better Auth normaliza para minúsculas
+  emailVerified Boolean   @default(false) @map("email_verified")
+  image         String?   @db.VarChar(500)
+  role          Role      @default(USER)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3) // exclusão agendada (carência LGPD)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions       Session[]
+  accounts       Account[]
+  profile        UserProfile?
+  consents       UserConsent[]
+  habits         Habit[]
+  routines       Routine[]
+  behaviors      Behavior[]
+  triggers       Trigger[]
+  moodEntries    MoodEntry[]
+  journalEntries JournalEntry[]
+  auditLogs      AuditLog[]
+  dataKey        UserDataKey?
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique @db.VarChar(255)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  ipAddress String?  @map("ip_address") @db.VarChar(45)
+  userAgent String?  @map("user_agent") @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  accountId             String    @map("account_id") @db.VarChar(255)
+  providerId            String    @map("provider_id") @db.VarChar(50) // "credential", "google"...
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(3)
+  scope                 String?
+  password              String? // hash scrypt (Better Auth); nunca texto puro
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identifier String   @db.VarChar(255)
+  value      String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+// -----------------------------------------------------------------------------
+// 2. PERFIL E CONSENTIMENTO
+// -----------------------------------------------------------------------------
+
+model UserProfile {
+  userId                String    @id @map("user_id") @db.Uuid
+  displayName           String?   @map("display_name") @db.VarChar(80)
+  timezone              String    @default("America/Sao_Paulo") @db.VarChar(64) // IANA
+  locale                String    @default("pt-BR") @db.VarChar(10)
+  weekStartsOn          Int       @default(1) @map("week_starts_on") @db.SmallInt // 0=dom … 6=sáb
+  dayBoundaryHour       Int       @default(0) @map("day_boundary_hour") @db.SmallInt // "o dia vira" às X h
+  onboardingCompletedAt DateTime? @map("onboarding_completed_at") @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model UserConsent {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  userId    String      @map("user_id") @db.Uuid
+  type      ConsentType
+  version   String      @db.VarChar(20) // versão do documento aceito
+  grantedAt DateTime    @default(now()) @map("granted_at") @db.Timestamptz(3)
+  revokedAt DateTime?   @map("revoked_at") @db.Timestamptz(3)
+  ipAddress String?     @map("ip_address") @db.VarChar(45)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("user_consents")
+}
+
+// -----------------------------------------------------------------------------
+// 4. HÁBITOS
+// -----------------------------------------------------------------------------
+
+model Habit {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  userId            String        @map("user_id") @db.Uuid
+  name              String        @db.Citext
+  description       String?       @db.VarChar(1000)
+  type              HabitType     @default(BOOLEAN)
+  targetValue       Decimal?      @map("target_value") @db.Decimal(10, 2)
+  unit              String?       @db.VarChar(30)
+  frequency         FrequencyType @default(DAILY)
+  weekdays          Int[]         @default([]) @db.SmallInt
+  timesPerWeek      Int?          @map("times_per_week") @db.SmallInt
+  color             String?       @db.VarChar(20)
+  icon              String?       @db.VarChar(40)
+  position          Int           @default(0)
+  startDate         DateTime      @map("start_date") @db.Date
+  endDate           DateTime?     @map("end_date") @db.Date
+  // cache derivado dos logs (recalculado a cada check-in)
+  currentStreak     Int           @default(0) @map("current_streak")
+  longestStreak     Int           @default(0) @map("longest_streak")
+  lastCompletedDate DateTime?     @map("last_completed_date") @db.Date
+  archivedAt        DateTime?     @map("archived_at") @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  logs              HabitLog[]
+  routineActivities RoutineActivity[]
+
+  @@unique([id, userId])
+  @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
+  @@index([userId, archivedAt])
+  @@map("habits")
+}
+
+model HabitLog {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  userId    String         @map("user_id") @db.Uuid
+  habitId   String         @map("habit_id") @db.Uuid
+  date      DateTime       @db.Date // data LOCAL do usuário
+  status    HabitLogStatus @default(DONE)
+  value     Decimal        @default(1) @db.Decimal(10, 2)
+  note      String?        @db.VarChar(500)
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  habit Habit @relation(fields: [habitId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@unique([habitId, date]) // 1 registro por hábito por dia
+  @@index([userId, date])
+  @@map("habit_logs")
+}
+
+// -----------------------------------------------------------------------------
+// 5. ROTINAS E ATIVIDADES
+// -----------------------------------------------------------------------------
+
+model Routine {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  name        String    @db.Citext
+  description String?   @db.VarChar(1000)
+  timeOfDay   TimeOfDay @default(ANYTIME) @map("time_of_day")
+  startTime   DateTime? @map("start_time") @db.Time(0)
+  weekdays    Int[]     @default([]) @db.SmallInt // vazio = todos os dias
+  position    Int       @default(0)
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activities RoutineActivity[]
+  runs       RoutineRun[]
+
+  @@unique([id, userId])
+  @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
+  @@index([userId, archivedAt])
+  @@map("routines")
+}
+
+model RoutineActivity {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  routineId       String    @map("routine_id") @db.Uuid
+  habitId         String?   @map("habit_id") @db.Uuid // atividade pode marcar um hábito
+  title           String    @db.VarChar(120)
+  description     String?   @db.VarChar(500)
+  durationMinutes Int?      @map("duration_minutes") @db.SmallInt
+  position        Int       @default(0)
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  routine Routine              @relation(fields: [routineId, userId], references: [id, userId], onDelete: Cascade)
+  habit   Habit?               @relation(fields: [habitId], references: [id], onDelete: SetNull)
+  logs    RoutineActivityLog[]
+
+  @@unique([id, userId])
+  @@unique([id, routineId])
+  @@index([routineId, position])
+  @@index([habitId])
+  @@map("routine_activities")
+}
+
+model RoutineRun {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  userId      String           @map("user_id") @db.Uuid
+  routineId   String           @map("routine_id") @db.Uuid
+  date        DateTime         @db.Date
+  status      RoutineRunStatus @default(IN_PROGRESS)
+  startedAt   DateTime?        @map("started_at") @db.Timestamptz(3)
+  completedAt DateTime?        @map("completed_at") @db.Timestamptz(3)
+  note        String?          @db.VarChar(500)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  routine      Routine              @relation(fields: [routineId, userId], references: [id, userId], onDelete: Cascade)
+  activityLogs RoutineActivityLog[]
+
+  @@unique([routineId, date]) // 1 execução por rotina por dia
+  @@unique([id, routineId, userId])
+  @@index([userId, date])
+  @@map("routine_runs")
+}
+
+model RoutineActivityLog {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  userId      String            @map("user_id") @db.Uuid
+  routineId   String            @map("routine_id") @db.Uuid
+  runId       String            @map("run_id") @db.Uuid
+  activityId  String            @map("activity_id") @db.Uuid
+  status      ActivityLogStatus @default(DONE)
+  completedAt DateTime          @default(now()) @map("completed_at") @db.Timestamptz(3)
+
+  // garante: execução e atividade pertencem à MESMA rotina e ao MESMO usuário
+  run      RoutineRun      @relation(fields: [runId, routineId, userId], references: [id, routineId, userId], onDelete: Cascade)
+  activity RoutineActivity @relation(fields: [activityId, routineId], references: [id, routineId], onDelete: Cascade)
+
+  @@unique([runId, activityId])
+  @@index([userId])
+  @@map("routine_activity_logs")
+}
+
+// -----------------------------------------------------------------------------
+// 6. COMPORTAMENTOS, IMPULSOS E GATILHOS
+// -----------------------------------------------------------------------------
+
+model Behavior {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  userId            String           @map("user_id") @db.Uuid
+  name              String           @db.Citext
+  description       String?          @db.VarChar(1000)
+  motivation        String? /// @encrypted — "por que quero mudar"
+  goalType          BehaviorGoalType @default(REDUCE) @map("goal_type")
+  unit              String?          @db.VarChar(30) // "vezes", "cigarros", "minutos"
+  baselinePerDay    Decimal?         @map("baseline_per_day") @db.Decimal(10, 2)
+  dailyLimit        Decimal?         @map("daily_limit") @db.Decimal(10, 2) // REDUCE
+  startDate         DateTime         @map("start_date") @db.Date
+  // cache derivado dos eventos
+  lastLapseAt       DateTime?        @map("last_lapse_at") @db.Timestamptz(3)
+  longestStreakDays Int              @default(0) @map("longest_streak_days")
+  color             String?          @db.VarChar(20)
+  icon              String?          @db.VarChar(40)
+  position          Int              @default(0)
+  archivedAt        DateTime?        @map("archived_at") @db.Timestamptz(3)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events ImpulseEvent[]
+
+  @@unique([id, userId])
+  @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
+  @@index([userId, archivedAt])
+  @@map("behaviors")
+}
+
+/// Catálogo de gatilhos do usuário (reutilizável entre comportamentos)
+model Trigger {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  userId      String          @map("user_id") @db.Uuid
+  name        String          @db.Citext
+  category    TriggerCategory @default(OTHER)
+  description String?         @db.VarChar(500)
+  archivedAt  DateTime?       @map("archived_at") @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user   User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events ImpulseEventTrigger[]
+
+  @@unique([id, userId])
+  @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
+  @@index([userId])
+  @@map("triggers")
+}
+
+/// Registro de impulso (vontade) e/ou ocorrência do comportamento
+model ImpulseEvent {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  behaviorId      String         @map("behavior_id") @db.Uuid
+  occurredAt      DateTime       @map("occurred_at") @db.Timestamptz(3)
+  localDate       DateTime       @map("local_date") @db.Date // congelada no momento do registro
+  intensity       Int?           @db.SmallInt // 1–10
+  outcome         ImpulseOutcome
+  quantity        Decimal?       @db.Decimal(10, 2) // quanto consumiu/fez, se cedeu
+  durationMinutes Int?           @map("duration_minutes") @db.SmallInt // quanto durou a vontade
+  moodBefore      Int?           @map("mood_before") @db.SmallInt // 1–5
+  moodAfter       Int?           @map("mood_after") @db.SmallInt // 1–5
+  notes           String? /// @encrypted
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  behavior Behavior              @relation(fields: [behaviorId, userId], references: [id, userId], onDelete: Cascade)
+  triggers ImpulseEventTrigger[]
+
+  @@unique([id, userId])
+  @@index([userId, localDate])
+  @@index([behaviorId, occurredAt])
+  @@map("impulse_events")
+}
+
+model ImpulseEventTrigger {
+  userId    String @map("user_id") @db.Uuid
+  eventId   String @map("event_id") @db.Uuid
+  triggerId String @map("trigger_id") @db.Uuid
+
+  event   ImpulseEvent @relation(fields: [eventId, userId], references: [id, userId], onDelete: Cascade)
+  trigger Trigger      @relation(fields: [triggerId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([eventId, triggerId])
+  @@index([triggerId])
+  @@map("impulse_event_triggers")
+}
+
+// -----------------------------------------------------------------------------
+// 7. HUMOR
+// -----------------------------------------------------------------------------
+
+/// Catálogo GLOBAL (sem user_id, somente leitura para a aplicação). Rótulos traduzidos no front pelo code.
+model Emotion {
+  code     String         @id @db.VarChar(40) // "ansiedade", "alegria"...
+  valence  EmotionValence
+  position Int            @default(0)
+
+  moodEntries MoodEntryEmotion[]
+
+  @@map("emotions")
+}
+
+model MoodEntry {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  recordedAt DateTime @map("recorded_at") @db.Timestamptz(3)
+  localDate  DateTime @map("local_date") @db.Date
+  mood       Int      @db.SmallInt // 1–5
+  energy     Int?     @db.SmallInt // 1–5
+  stress     Int?     @db.SmallInt // 1–5
+  note       String? /// @encrypted
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emotions MoodEntryEmotion[]
+
+  @@unique([id, userId])
+  @@index([userId, localDate])
+  @@map("mood_entries")
+}
+
+model MoodEntryEmotion {
+  userId      String @map("user_id") @db.Uuid
+  moodEntryId String @map("mood_entry_id") @db.Uuid
+  emotionCode String @map("emotion_code") @db.VarChar(40)
+
+  moodEntry MoodEntry @relation(fields: [moodEntryId, userId], references: [id, userId], onDelete: Cascade)
+  emotion   Emotion   @relation(fields: [emotionCode], references: [code], onDelete: Restrict)
+
+  @@id([moodEntryId, emotionCode])
+  @@index([userId])
+  @@map("mood_entry_emotions")
+}
+
+// -----------------------------------------------------------------------------
+// 8. DIÁRIO PESSOAL
+// -----------------------------------------------------------------------------
+
+model JournalEntry {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      JournalEntryType @default(FREE)
+  entryDate DateTime         @map("entry_date") @db.Date
+  title     String? /// @encrypted
+  content   String /// @encrypted
+  wordCount Int              @default(0) @map("word_count") // estatística sem decifrar
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, entryDate], where: raw("type IN ('DAILY_REFLECTION', 'WEEKLY_REVIEW')")) // 1 reflexão/dia, 1 revisão/semana
+  @@index([userId, entryDate])
+  @@map("journal_entries")
+}
+
+// -----------------------------------------------------------------------------
+// CRIPTOGRAFIA — chave de dados por usuário (envelope encryption)
+// -----------------------------------------------------------------------------
+
+/// DEK (chave de dados) do usuário, cifrada pela KEK (chave mestra, fora do banco).
+/// wrapped_key (61 bytes, formato v1) = versão(1) || nonce(12) || DEK cifrada(32) || tag GCM(16)
+/// AAD = "app/dek/v1|<user_id>|kek:<kek_version>|dek:<dek_version>"
+/// ATENÇÃO: apagar esta linha NÃO torna ilegíveis as cópias em backups — ver
+/// docs/security/revisao-seguranca.md (exclusão criptográfica).
+model UserDataKey {
+  userId     String    @id @map("user_id") @db.Uuid
+  wrappedKey Bytes     @map("wrapped_key")
+  kekVersion Int       @map("kek_version") @db.SmallInt // qual KEK cifrou esta DEK
+  dekVersion Int       @default(1) @map("dek_version") @db.SmallInt // geração da DEK (rotação por usuário)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  rotatedAt  DateTime? @map("rotated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_data_keys")
+}
+
+// -----------------------------------------------------------------------------
+// AUDITORIA (append-only)
+// -----------------------------------------------------------------------------
+
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  userId      String?  @map("user_id") @db.Uuid // anonimizado (NULL) se a conta for excluída
+  actorUserId String?  @map("actor_user_id") @db.Uuid // admin/suporte que agiu, se houver
+  action      String   @db.VarChar(80) // "auth.login", "data.export", "account.delete"...
+  targetType  String?  @map("target_type") @db.VarChar(40)
+  targetId    String?  @map("target_id") @db.Uuid
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  userAgent   String?  @map("user_agent") @db.VarChar(500)
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}

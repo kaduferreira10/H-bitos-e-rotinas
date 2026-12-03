@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Regra de acesso ao banco (identidade só via withUserContext)
+        run: pnpm check:db
+      - name: Tipos
+        run: pnpm typecheck
+      # PostgreSQL local com a MESMA migration (papéis, função de identidade, RLS) — nunca o Neon
+      - name: Banco local
+        run: bash scripts/local-db.sh
+      - name: Testes (unitários + integração com RLS)
+        run: pnpm test
+      - name: Build de produção (Vercel Build Output)
+        run: pnpm build:vercel
