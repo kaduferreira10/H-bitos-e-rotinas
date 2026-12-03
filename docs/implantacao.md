@@ -1,16 +1,31 @@
 # Implantação: do banco `dev` à produção
 
-> **Estado em 2026-12-03:** o sistema (API, front e migration) está pronto e testado contra um PostgreSQL **local**, com os mesmos papéis e a mesma RLS. **Nada foi aplicado no Neon:** a branch `production` continua vazia. Os passos abaixo dependem de você. Cada um é feito uma vez por ambiente.
+> **Estado em 2026-12-03:**
+> - **`dev` (`br-round-river-b6mfag64`): migrada.** `0001_init` foi aplicada e as senhas de `app_auth` e `app_runtime` foram definidas (passos 1.1 a 1.3 abaixo).
+> - **`production`: não foi tocada.**
+> - Falta o projeto na Vercel (passo 2) e a validação do primeiro deploy (passo 3).
+
+### Registro da migração da `dev`
+
+| Item | Resultado |
+|---|---|
+| Branch | `dev`, criada de `production`, **sem expiração** |
+| Como foi aplicada | Pelo endpoint SQL HTTP do Neon com `packages/db/scripts/apply-migration-http.mjs` (este ambiente não tem TCP): 157 comandos numa única transação, cerca de 1,2 s. A migration foi registrada em `_prisma_migrations` com o mesmo checksum que o Prisma usa, então o `prisma migrate deploy` a reconhece como aplicada. |
+| Comparação com o banco de referência | Catálogo **idêntico** ao do PostgreSQL local, onde o próprio Prisma aplicou a migration e os 24 testes passam. Foram comparados 569 itens: colunas, constraints, índices, políticas, RLS, grants, função de identidade, enums, emoções e registro da migration. |
+| Diferenças (esperadas, sem efeito na segurança) | (1) As funções da extensão `citext` pertencem a `cloud_admin`, que é quem instala extensões no Neon. (2) O PostgreSQL 16+ dá ao criador dos papéis (`neondb_owner`) a opção de administrá-los (`admin_option`), **sem** herdar nem assumir seus privilégios (`inherit`/`set` = false). Os papéis da aplicação continuam sem pertencer a nenhum outro papel. |
+| Senhas | Papéis criados por SQL não têm senha, e o Neon recusa o reset nesse caso (`cannot update password for role without password`). Foi definida uma senha aleatória por SQL, descartada em seguida, e depois feito o reset pelo CLI. Agora o Neon gerencia as senhas, visíveis no Console. |
+| Verificações de segurança na `dev` | ✅ G-01 (papéis sem privilégios especiais após o reset), G-06 (catálogo), R-01 (0 linhas sem contexto nas 17 tabelas), G-02/G-03 (operações negadas), S-01/R-02/R-03/R-04 (isolamento com 2 usuários sintéticos), S-03 (injeção). Os usuários sintéticos foram apagados: a `dev` está **sem dados**. |
 
 ## 1. Banco `dev` no Neon
 
 1. Crie a branch `dev` a partir de `production`, **sem expiração**: o Neon não permite branch filha de uma branch que expira, e a `dev` servirá de base para as branches de preview.
 2. Aplique a migration com o papel **dono** (`neondb_owner`), pela string **direta** (sem `-pooler`):
    ```bash
-   DATABASE_URL_MIGRATION="<string direta da branch dev>" pnpm --filter @app/db migrate:deploy
+   DATABASE_URL_MIGRATION="<string direta>" pnpm --filter @app/db migrate:deploy   # com TCP
+   DATABASE_URL_MIGRATION="<string direta>" pnpm --filter @app/db migrate:http 0001_init   # só HTTPS
    ```
    Isso cria as 22 tabelas, os papéis `app_auth`, `app_runtime` e `app_identity`, a função de identidade, a RLS, os CHECKs e as 17 emoções.
-3. Defina as senhas dos papéis da aplicação pelo Console ou pelo CLI. O reset pelo CLI foi testado e **não** coloca o papel no `neon_superuser` (teste G-01):
+3. Defina as senhas dos papéis da aplicação. Antes do primeiro reset, o papel precisa ter alguma senha: rode `ALTER ROLE app_auth PASSWORD '<aleatória>'` (e o mesmo para `app_runtime`) como dono. Depois faça o reset pelo Console ou pelo CLI, que **não** coloca o papel no `neon_superuser` (teste G-01):
    ```bash
    neon roles reset-password app_auth    --project-id <id> --branch dev
    neon roles reset-password app_runtime --project-id <id> --branch dev

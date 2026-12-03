@@ -10,7 +10,8 @@
     "postinstall": "prisma generate",
     "migrate:deploy": "prisma migrate deploy",
     "migrate:diff": "prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "migrate:http": "node scripts/apply-migration-http.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
@@ -24,6 +25,7 @@
     "@types/node": "^22.19.0",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",
+    "libpg-query": "^18.3.0",
     "prisma": "7.10.1",
     "typescript": "~5.9.3"
   }
