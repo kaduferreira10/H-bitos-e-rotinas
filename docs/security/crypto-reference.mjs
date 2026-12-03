@@ -7,6 +7,7 @@
 // =============================================================================
 import { randomBytes, createCipheriv, createDecipheriv, createHmac, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
 
 const FORMAT = 1;          // v1 = AES-256-GCM, nonce 96 bits aleatório, tag 128 bits
 const NONCE_LEN = 12;
@@ -209,4 +210,5 @@ function run() {
   process.exitCode = failed ? 1 : 0;
 }
 
-run();
+// Autotestes só quando executado diretamente (permite importar as funções)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) run();

@@ -1,6 +1,6 @@
 # Revisão de segurança antes da primeira migration (v3)
 
-> **Status:** aguardando aprovação. Nenhuma migration foi executada. Nenhum projeto, branch, papel ou tabela do Neon foi criado ou alterado. A única interação com o Neon foi a leitura da documentação pública.
+> **Status (v3.1, 2026-12-03):** a migration do MVP foi aplicada **somente** numa branch temporária (`tmp-security-tests`, sem dados reais, criada só com o schema e com expiração automática) do projeto do app. Ali rodou a suíte da seção 4.2: resultados na **seção 4.3**. A branch `production` não foi tocada. Nenhum outro projeto foi acessado.
 > **Regra deste documento:** "**demonstrado**" significa que um teste foi executado e passou. Todo o resto é **desenho**, e precisa ser provado contra um banco real (seção 4).
 
 Arquivos relacionados:
@@ -114,9 +114,12 @@ AS $fn$
    LIMIT 1
 $fn$;
 
-ALTER FUNCTION app_private.current_app_user_id() OWNER TO app_identity;
+-- ORDEM OBRIGATÓRIA (achado do teste real, v3.1): REVOKE/GRANT ANTES do OWNER TO.
+-- Depois do OWNER TO, o papel de migração deixa de ser dono e o GRANT falha com
+-- 42501 "permission denied for function current_app_user_id".
 REVOKE ALL ON FUNCTION app_private.current_app_user_id() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_private.current_app_user_id() TO app_runtime;
+ALTER FUNCTION app_private.current_app_user_id() OWNER TO app_identity;
 
 -- Uso nas políticas (exemplo):
 CREATE POLICY tenant_isolation ON habits TO app_runtime
@@ -133,7 +136,7 @@ CREATE POLICY tenant_isolation ON habits TO app_runtime
 | Quem executa | Só `app_runtime`. `EXECUTE` revogado de `PUBLIC`, e permissão padrão `ALTER DEFAULT PRIVILEGES … REVOKE EXECUTE … FROM PUBLIC` para funções futuras. | O `app_auth` não precisa dela. |
 | `SECURITY DEFINER` | Sim. É o mecanismo que permite consultar `sessions` sem dar ao `app_runtime` qualquer acesso a essa tabela. | Alternativa descartada: dar `SELECT` em `sessions` ao `app_runtime` permitiria que ele lesse tokens de qualquer pessoa. |
 | `search_path` | Fixo em `pg_catalog, pg_temp`, com tudo qualificado (`public.sessions`, `pg_catalog.now()`) | Impede que objetos criados pelo chamador "substituam" tabelas, funções ou operadores. Além disso, o `TEMPORARY` foi revogado de `PUBLIC`. |
-| `STABLE` + `(SELECT …)` na política | A função roda **uma vez por consulta** (InitPlan), não uma vez por linha | Desempenho e resultado consistente dentro da consulta. *A confirmar com `EXPLAIN` (teste P-06).* |
+| `STABLE` + `(SELECT …)` na política | A função roda **uma vez por consulta** (InitPlan), não uma vez por linha | Desempenho e resultado consistente dentro da consulta. **Demonstrado** no teste R-06 (InitPlan, `loops=1`). |
 | Linguagem SQL, sem SQL dinâmico | Não existe concatenação de texto dentro da função | Elimina injeção dentro da função. |
 
 ### 2.3 Quando a função **não** devolve identidade
@@ -337,6 +340,68 @@ Rodam numa **branch temporária e descartável**, criada só após sua autoriza�
 | O-02 | Branch *schema-only* (beta) copia papéis, grants e políticas? | Confirmar antes de adotar |
 | O-03 | Verificação de retenção: snapshot ou branch sem expiração é detectado | Alerta disparado |
 
+### 4.3 Resultados na branch temporária (2026-12-03)
+
+**Ambiente:** projeto "Hábitos e rotinas" (`holy-sound-71972616`), branch `tmp-security-tests` criada só com o schema (sem dados), com expiração em 24 h. PostgreSQL 18. Dados **100% sintéticos** (usuários A, B e C com e-mails `@example.test`, KEKs aleatórias geradas para o teste e descartadas). Acesso pelo endpoint SQL sobre HTTP do Neon (`@neondatabase/serverless`), conectando como `app_runtime`, `app_auth` e o dono, cada um com a própria senha. As senhas dos papéis foram trocadas pelo CLI do Neon antes dos testes.
+
+**Limite importante:** este ambiente só alcança o Neon por HTTP. Por isso o **pooler PgBouncer** e o caminho **WebSocket** (`PrismaNeon` + `withUserContext` com transação interativa) **não foram testados**. P-01, P-02 e P-04 valem só para o endpoint HTTP.
+
+**Achado durante a migration (corrigido):** a primeira aplicação falhou com `42501 permission denied for function current_app_user_id`, porque o `REVOKE`/`GRANT` vinha depois do `OWNER TO app_identity`. A transação foi desfeita por inteiro, sem deixar nada pela metade. A ordem foi corrigida em `constraints-rls.sql` e na seção 2.1. A segunda aplicação passou (157 comandos numa única transação, cerca de 1,5 s).
+
+| # | Resultado | Evidência |
+|---|---|---|
+| S-01 | ✅ | Os tokens de A e de B devolvem os ids corretos |
+| S-02 | ✅ | NULL sem contexto e com token vazio; 0 linhas; INSERT recusado (42501, política de RLS) |
+| S-03 | ✅ | Token aleatório e 3 variações de injeção → NULL |
+| S-04 | ✅ | Sessão expirada → NULL |
+| S-05 | ✅ | Sessão apagada pelo `app_auth` → NULL |
+| S-06 | ✅ | Conta com `deleted_at` → NULL |
+| S-07 | ✅ | Numa transação com `pg_sleep(4)`, sessão revogada no meio: antes = A, depois = NULL |
+| S-08 | ✅ | `set_config('app.user_id', B)` → 0 linhas |
+| S-09 | ✅ | **Better Auth 1.7.29 real** (Prisma 7.10.1 + `PrismaNeonHttp`, como `app_auth`): login antes da verificação de e-mail bloqueado (FORBIDDEN); depois de verificado, o cookie é o token do banco mais uma assinatura; a função devolve o usuário; `getSession` OK; id em UUIDv7 |
+| S-10 | ✅ | Cookie adulterado → sessão nula; token sem assinatura → nula; depois do `signOut`, a função → NULL e `getSession` → nula |
+| R-01 | ✅ | 17 tabelas com `user_id` (lidas do catálogo): 0 linhas sem contexto (`audit_logs`: sem permissão de leitura) |
+| R-02 | ✅ | Contexto de A: contagens exatas de A, nenhuma linha de outro usuário |
+| R-03 | ✅ | 4 tentativas (habits, journal_entries, user_data_keys, troca de `user_id`) → 42501 |
+| R-04 | ✅ | UPDATE e DELETE de linhas de B, nas 17 tabelas → 0 linhas ou sem permissão; B intacto |
+| R-05 | ✅ | 4 ligações cruzadas (3 FKs compostas e o trigger de mesmo dono) → 23503 |
+| R-06 | ✅ | `EXPLAIN ANALYZE`: InitPlan com `loops=1` |
+| R-07 | ✅ | 20.002 registros (10.001 por usuário): A vê 10.001; últimos 30 dias em 0,17 ms; contagem total em 1,9 ms (tempo no servidor) |
+| P-01 | ◐ parcial | 20 ciclos sem herdar contexto, **só no HTTP** |
+| P-02 | ◐ parcial | 50 transações paralelas sem cruzamento, **só no HTTP** |
+| P-03 | ✅ | `set_config(..., true)` fora de transação não vale para a consulta seguinte |
+| P-04 | ℹ️ não reproduzido | No HTTP cada requisição é isolada: 0 de 15. **O risco R-06 continua**, porque o vazamento acontece em conexões reutilizadas (pooler/WebSocket) |
+| P-05 | ☐ pendente | Exige o pooler PgBouncer |
+| G-01 | ✅ | Os 3 papéis sem SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB, REPLICATION ou INHERIT, e sem participar de `neon_superuser`, `pg_read_all_data` ou `pg_write_all_data`, **mesmo depois do reset de senha pelo CLI** |
+| G-02 | ✅ | `sessions`, `accounts`, `users` e `verifications` → 42501 |
+| G-03 | ✅ | 13 operações negadas: TRUNCATE, DISABLE/NO FORCE RLS, DROP POLICY, CREATE TABLE/VIEW em `public`, CREATE FUNCTION e substituição da função de identidade em `app_private`, CREATE TEMP TABLE, SET ROLE (app_identity, neondb_owner, app_auth), `row_security = off` (erro ao ler). O `app_auth` não lê dados nem executa a função |
+| G-04 | ✅ | 6 negados (alterar/apagar DEK, apagar e alterar consentimento, escrever em `emotions`, ler `audit_logs`); permitidos como previsto: revogar consentimento, gravar auditoria, ler as 17 emoções |
+| G-05 | ✅ | `app_identity` com `rolcanlogin = false` (catálogo) |
+| G-06 | ✅ | Verificações (a)–(f): 0 linhas |
+| G-07 | ◐ parcial | Os 3 papéis conectam por HTTP; ACL do banco conferida. Faltam o Console, o SQL Editor e o pooler |
+| G-08 | ✅ | Dono `app_identity`, `SECURITY DEFINER`, `search_path=pg_catalog, pg_temp` |
+| C-01 | ✅ | INSERT e UPDATE com texto puro → 23514; valor cifrado aceito |
+| C-02 | ✅ | O texto cifrado de A copiado para a linha de B não decifra, nem com a DEK de B nem com a de A (AAD). DEK lida do banco (61 bytes) abre com a KEK e decifra |
+| C-03 | ✅ | Exclusão de A pelo `app_auth`: 0 linhas de A nas 17 tabelas, sessões removidas, 2 registros de auditoria anonimizados, DEK removida, B intacto |
+| C-04 | ✅ | Ver abaixo. **Confirma a correção da seção 1:** depois da restauração, os 10.019 registros de A e a DEK cifrada voltaram. A reaplicação do registro de exclusões os removeu de novo (0) |
+| C-05 | ✅ | DEK de B recifrada de V1 para V2; campos cifrados inalterados e legíveis; V1 não abre mais a DEK; 1 DEK ainda em V1 (a de A, antes da exclusão), o que mostra por que a rotação precisa de uma consulta "nenhuma DEK em V1" para terminar |
+| C-06 | ☐ pendente | Depende do código da aplicação (verificação da impressão digital ao iniciar) |
+| C-07 | ✅ | Com outra chave, a DEK não abre (irrecuperável, como esperado). Procedimento em uma transação: KEK V3, nova DEK e marcador cifrado nos 5 campos. Hábitos, registros e humor intactos |
+| C-08 | ◐ parcial | Nenhum token nem texto sensível foi impresso pela suíte. Sentry e logs da aplicação não existem ainda |
+| O-01 | ✅ nas configurações visíveis | `log_min_duration_statement=-1`, `log_statement=none`, `log_parameter_max_length=-1`, `log_parameter_max_length_on_error=0`, `log_min_error_statement=panic`. Com isso o Postgres não registra o texto nem os parâmetros dos comandos, nem em erro. **Não cobre** registros internos da plataforma Neon (risco R-05 rebaixado, não eliminado) |
+| O-02 | ☐ pendente | A produção ainda não tem schema, então não há o que copiar. Testar quando houver a branch `dev` |
+| O-03 | ✅ | Depois do teste: 0 snapshots; branches = `production` e `tmp-security-tests` (com expiração). A branch de backup criada pela restauração foi detectada e apagada |
+
+**Como o C-04 foi feito, e um achado do Neon:** o Neon **não permite branch filha de uma branch com expiração**. Por isso a simulação restaurou a própria branch temporária para um instante anterior à exclusão de A. O Neon guardou o estado anterior numa branch de backup (`tmp-security-tests_pre_restore`) **sem expiração**, que foi apagada logo em seguida. Consequências para a operação:
+- toda restauração cria uma cópia sem prazo de validade, que precisa ser apagada ou receber expiração (a verificação diária da decisão 7 da seção 6 precisa pegar isso);
+- branches com expiração não servem de base para filhas (a branch `dev` não pode ter expiração se for usada assim).
+
+**Totais:** 32 itens ✅, 5 parciais (P-01, P-02, G-07, C-08 e O-01, este último só nas configurações visíveis), 1 não reproduzido (P-04) e 4 pendentes (P-05, C-06, O-02 e o caminho WebSocket/`withUserContext`).
+
+**O que agora está demonstrado (no PostgreSQL 18 do Neon, por HTTP):** a função de identidade e todos os casos de sessão; o isolamento por RLS nas 17 tabelas; a impossibilidade de o `app_runtime` desligar ou contornar a RLS; os atributos reais dos papéis; os CHECKs de texto cifrado; a exclusão em cascata; e que uma restauração **traz de volta** dados excluídos e a DEK, que só desaparecem de novo pela reaplicação do registro.
+
+**O que continua sem demonstração:** comportamento pelo pooler PgBouncer e pela transação interativa via WebSocket (`withUserContext`); o vazamento do P-04 em conexões reutilizadas; o Console e o SQL Editor depois do `REVOKE CONNECT`; a verificação da KEK ao iniciar a aplicação; os logs internos da plataforma Neon; e as branches *schema-only* copiando papéis e políticas.
+
 ---
 
 ## 5. Riscos residuais
@@ -347,23 +412,24 @@ Rodam numa **branch temporária e descartável**, criada só após sua autoriza�
 | R-02 | **A KEK numa variável da Vercel** pode ser extraída por quem consegue publicar código | Aceito no MVP | 2FA e mínimo de pessoas com acesso à Vercel; KMS |
 | R-03 | **Perder a KEK = perder os textos cifrados** | Crítico | 2 guardiões, cópia offline, impressão digital, exercício semestral |
 | R-04 | **Tokens de sessão em texto puro em `sessions`** (formato do Better Auth): quem tem `app_auth`, a conexão de migração ou um backup pode se passar por usuários até a sessão expirar | Aceito | Expiração curta (7 dias); "sair de todos os dispositivos" em incidentes; backups com R ≤ 7 dias |
-| R-05 | **O token pode aparecer nos logs do Postgres** se um comando falhar ou demorar (parâmetros de log) | **Não verificado** | Teste O-01; se confirmado, avaliar com o suporte do Neon |
-| R-06 | Um `set_config(..., false)` indevido vazaria a identidade para outra requisição pelo pool. **O banco não consegue impedir isso.** | Mitigado só por código | `withUserContext` único + lint + teste P-04 |
+| R-05 | **O token pode aparecer em logs** se um comando falhar ou demorar | **Rebaixado:** nas configurações visíveis o Postgres não registra comandos nem parâmetros (O-01). Os logs internos da plataforma Neon não foram verificados | Confirmar com o suporte do Neon; repetir O-01 após qualquer mudança de plano ou configuração |
+| R-06 | Um `set_config(..., false)` indevido vazaria a identidade para outra requisição pelo pool. **O banco não consegue impedir isso.** | Mitigado só por código; **não reproduzido** pelo HTTP (P-04), ainda a testar no pooler | `withUserContext` único + lint + P-04 no pooler |
 | R-07 | **Metadados sensíveis não cifrados**: nomes de comportamentos e gatilhos, escalas de humor, horários de impulsos | Decisão pendente | Cifrá-los exigiria "índice cego" (HMAC) para manter a unicidade dos nomes. Ver a decisão 3. |
 | R-08 | Memória do servidor comprometida durante a execução permite decifrar | Inerente | Atualizações, mínimo de dependências, monitoramento |
 | R-09 | Retenção interna da infraestrutura do Neon | Fora do nosso controle | Contrato e DPA do Neon; KMS reduz o impacto |
 | R-10 | Recursos em beta/preview: branches *schema-only* (Neon), `partialIndexes`/`postgresqlExtensions` (Prisma) | Aceito com versão fixada | Teste O-02; upgrade deliberado |
 | R-11 | Acesso administrativo (Neon, Vercel, GitHub) contorna tudo | Organizacional | 2FA obrigatório, mínimo de administradores, revisão de acessos |
-| R-12 | **Nada acima foi demonstrado contra um banco real** | Pendente | Seção 4.2 |
+| R-12 | **Caminhos não testados:** pooler PgBouncer, transação interativa via WebSocket, Console/SQL Editor | Parcial: o resto foi demonstrado (seção 4.3) | P-05, P-01/P-02/P-04 no pooler, G-07 |
+| R-13 | **Restaurações criam branches de backup sem expiração** (cópias completas, inclusive de dados excluídos) | Novo, achado no C-04 | Verificação diária de branches sem expiração; apagar ou dar prazo logo após cada restauração |
 
 ---
 
 ## 6. O que precisa ser validado antes da primeira migration
 
 1. ☐ **Aprovar** este desenho (função, papéis, formato de criptografia, política R ≤ 7 dias) e a decisão sobre metadados sensíveis (R-07).
-2. ☐ **Autorizar** a criação de uma **branch temporária, sem dados e com expiração** no projeto Neon do app. Nenhum outro projeto é tocado.
-3. ☐ Na branch temporária: aplicar a migration do MVP e rodar **todos** os testes S, R, P, G, C e O da seção 4.2, com o relatório dos resultados.
-4. ☐ Resolver o que os testes revelarem (especialmente G-07, G-08, O-01 e O-02).
+2. ☑ **Autorizar** a criação de uma **branch temporária, sem dados e com expiração** no projeto Neon do app. Nenhum outro projeto é tocado.
+3. ◐ Na branch temporária: aplicar a migration do MVP e rodar os testes S, R, P, G, C e O da seção 4.2. **Feito** (seção 4.3). Falta o que depende do pooler, do WebSocket, do Console e do código da aplicação.
+4. ◐ Resolver o que os testes revelarem: ordem do `REVOKE`/`GRANT` **corrigida**; G-08 e O-01 ok. Faltam G-07 (Console), O-02 e o risco R-13 (backups de restauração sem expiração).
 5. ☐ Gerar a **KEK de desenvolvimento**, definir os **2 guardiões** e gravar a impressão digital.
 6. ☐ Criar o **bucket do registro de exclusões** (fora do Neon) e escrever o procedimento de restauração com reaplicação.
 7. ☐ Configurar a retenção: janela de histórico, snapshots com expiração, TTL para branches de backup e verificação diária.

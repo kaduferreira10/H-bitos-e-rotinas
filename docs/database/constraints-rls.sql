@@ -92,9 +92,13 @@ $fn$;
 -- Sessão revogada = linha apagada pelo Better Auth → nada.
 -- Sem token / token vazio / token inexistente → NULL → nenhuma linha passa no RLS.
 
-ALTER FUNCTION app_private.current_app_user_id() OWNER TO app_identity;
+-- Ordem importa (achado do teste real na branch temporária): as permissões são
+-- ajustadas ANTES da troca de dono. Depois do OWNER TO, o papel de migração não
+-- é mais dono e não pode mais conceder/revogar; o PostgreSQL transfere as
+-- permissões já concedidas para o novo dono.
 REVOKE ALL ON FUNCTION app_private.current_app_user_id() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_private.current_app_user_id() TO app_runtime;
+ALTER FUNCTION app_private.current_app_user_id() OWNER TO app_identity;
 
 -- -----------------------------------------------------------------------------
 -- 3. CHECK CONSTRAINTS
