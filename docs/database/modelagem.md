@@ -1,249 +1,246 @@
-# Modelagem do banco de dados — proposta v1
+# Modelagem do banco de dados: v2 (revisada para o MVP)
 
-> **Status:** aguardando aprovação. Nenhuma migration foi executada e nenhuma tabela foi criada.
-> **Nome técnico provisório:** `app` (sem identidade de marca).
-> **Stack:** PostgreSQL 18 (Neon, `aws-sa-east-1`) · Prisma 7.10.1 (estável).
-
-Arquivos desta proposta:
+> **Status:** aguardando aprovação. Nenhuma migration foi executada e o Neon não foi alterado.
+> **Nome técnico provisório:** `app`.
+> **Stack:** PostgreSQL 18 (Neon, `aws-sa-east-1`) · Prisma 7.10.1 · Better Auth 1.7.29.
 
 | Arquivo | Conteúdo |
 |---|---|
-| `schema.prisma` | Modelo completo (35 tabelas, 19 enums). Validado com `prisma validate`. |
-| `constraints-rls.sql` | CHECKs, triggers de integridade, papéis, grants e políticas RLS. |
-| `generated-preview.sql` | SQL que o Prisma geraria (`prisma migrate diff`, offline). Só para revisão. |
+| `schema.prisma` | **Modelo definitivo do MVP**: 22 tabelas. |
+| `schema.full.prisma` | Modelo-alvo completo: 36 tabelas, nas 3 etapas. |
+| `constraints-rls.sql` | SQL da migration do MVP: papéis, identidade, CHECKs, RLS, grants e emoções iniciais. |
+| `generated-preview.sql` | SQL que o Prisma gera para o MVP (offline, só para revisão). |
 
-A sintaxe dos dois SQL foi conferida com o parser oficial do PostgreSQL (libpg_query).
+## O que mudou da v1 para a v2
 
----
-
-## 1. Tabelas
-
-### Identidade e acesso (formato Better Auth)
-| Tabela | Finalidade |
-|---|---|
-| `users` | Identidade: e-mail, nome, papel global (`USER`/`SUPPORT`/`ADMIN`), `deleted_at` para exclusão agendada. |
-| `sessions` | Sessões ativas (token, expiração, IP, user agent). Revogáveis. |
-| `accounts` | Métodos de login: senha (hash scrypt) e provedores OAuth (Google). |
-| `verifications` | Tokens de verificação de e-mail e de recuperação de senha. |
-
-### Perfil e consentimento
-| Tabela | Finalidade |
-|---|---|
-| `user_profiles` | 1:1 com o usuário. Nome de exibição, **fuso horário**, idioma, início da semana, hora em que "o dia vira", onboarding. |
-| `user_consents` | Aceite versionado de termos, privacidade e dados sensíveis (LGPD). Registra também revogação. |
-
-### Organização
-| Tabela | Finalidade |
-|---|---|
-| `life_areas` | Áreas da vida definidas pelo usuário (Saúde, Carreira…). Agrupam hábitos, rotinas, comportamentos e metas. |
-
-### Hábitos
-| Tabela | Finalidade |
-|---|---|
-| `habits` | Hábito a construir: sim/não ou quantidade; frequência diária, em dias da semana ou X vezes por semana. Guarda as sequências em cache. |
-| `habit_logs` | Check-in diário (feito, parcial, pulado), com valor e nota. **1 por hábito por dia.** |
-
-### Rotinas e atividades
-| Tabela | Finalidade |
-|---|---|
-| `routines` | Bloco de rotina (manhã, noite…), dias da semana e horário. |
-| `routine_activities` | Passos ordenados da rotina. Um passo pode marcar um hábito. |
-| `routine_runs` | Execução da rotina em um dia. **1 por rotina por dia.** |
-| `routine_activity_logs` | Cada passo concluído ou pulado dentro de uma execução. |
-
-### Comportamentos, impulsos e gatilhos
-| Tabela | Finalidade |
-|---|---|
-| `behaviors` | Comportamento a controlar: **abandonar** (abstinência) ou **reduzir** (limite diário). Inclui linha de base, unidade e motivação 🔒. |
-| `triggers` | Catálogo de gatilhos do usuário, por categoria (emocional, social, ambiente…). Reutilizável entre comportamentos. |
-| `coping_strategies` | Catálogo de estratégias de enfrentamento do usuário. |
-| `impulse_events` | Registro de impulso: quando, intensidade (1–10), **resultado** (resistiu, parcial, cedeu), quantidade, duração, humor antes e depois, notas 🔒. |
-| `impulse_event_triggers` | N:N entre impulso e gatilhos. |
-| `impulse_event_strategies` | N:N entre impulso e estratégias usadas, com indicação de se ajudou. |
-
-### Humor
-| Tabela | Finalidade |
-|---|---|
-| `emotions` | **Catálogo global** de emoções (código e valência). Os textos são traduzidos no front. |
-| `mood_entries` | Registro de humor (1–5), energia, estresse e nota 🔒. Vários por dia. |
-| `mood_entry_emotions` | N:N entre registro de humor e emoções. |
-
-### Diário pessoal
-| Tabela | Finalidade |
-|---|---|
-| `journal_entries` | Entradas livres, reflexão diária (1 por dia), revisão semanal (1 por semana) e gratidão. Título e conteúdo 🔒. |
-
-### Metas e objetivos
-| Tabela | Finalidade |
-|---|---|
-| `goals` | Objetivo (sem pai) → metas filhas (até 2 níveis). Opcionalmente mensurável (valor-alvo e unidade). |
-| `goal_milestones` | Marcos da meta. |
-| `goal_habits` | N:N entre meta e hábitos que a sustentam. |
-| `goal_behaviors` | N:N entre meta e comportamentos a controlar. |
-| `goal_progress_entries` | Histórico de medições (ex.: km corridos). 1 por meta por dia. |
-
-### Histórico de evolução
-| Tabela | Finalidade |
-|---|---|
-| `daily_summaries` | Foto diária por usuário: hábitos previstos e cumpridos, rotinas, impulsos e resistências, recaídas, médias de humor, energia e estresse, entradas no diário. **Dado derivado:** pode ser reconstruído a partir dos registros. `is_final` congela o dia encerrado. |
-
-### Planos e permissões
-| Tabela | Finalidade |
-|---|---|
-| `plans` | **Catálogo global** de planos (free, pro…), preço, moeda e período. |
-| `plan_entitlements` | O que cada plano libera: `feature_key` + ativo + limite (ex.: `habits.max = 5`). |
-| `subscriptions` | Assinaturas do usuário, com histórico. **No máximo 1 vigente.** |
-| `user_entitlement_overrides` | Exceções por usuário (beta testers, cortesias). |
-| `billing_events` | Webhooks de pagamento com idempotência. Acesso só pelo worker. |
-
-### Auditoria
-| Tabela | Finalidade |
-|---|---|
-| `audit_logs` | Eventos de segurança e conformidade (login, exportação, exclusão, troca de plano). Só aceita inserção. |
-
-🔒 = campo cifrado na aplicação (ver seção 3.4).
+- As 35 tabelas da v1 foram organizadas em 3 etapas; nenhuma funcionalidade foi removida.
+- Entrou uma tabela nova, `user_data_keys`, que guarda a chave de criptografia de cada usuário. O total passa a 36.
+- **A identidade no banco passa a vir do token da sessão**, verificado pelo próprio PostgreSQL. Antes era um `user_id` informado pela aplicação.
+- A autenticação passa a ter um papel de banco próprio (`app_auth`). O papel da API (`app_runtime`) não acessa nenhuma tabela de autenticação.
+- O papel `app_worker` sai do MVP. Volta na etapa 3, junto com os pagamentos.
+- Assinaturas, pagamentos e IA ficam fora do MVP.
 
 ---
 
-## 2. Relacionamentos
+## 1. As três etapas (36 tabelas)
+
+### Etapa 1: MVP (22 tabelas)
+| Grupo | Tabelas |
+|---|---|
+| Autenticação | `users`, `sessions`, `accounts`, `verifications` |
+| Perfil e LGPD | `user_profiles`, `user_consents`, `user_data_keys` *(nova)* |
+| Hábitos | `habits`, `habit_logs` |
+| Rotinas | `routines`, `routine_activities`, `routine_runs`, `routine_activity_logs` |
+| Comportamentos | `behaviors`, `triggers`, `impulse_events`, `impulse_event_triggers` |
+| Humor | `emotions` (catálogo global), `mood_entries`, `mood_entry_emotions` |
+| Diário | `journal_entries` |
+| Segurança | `audit_logs` |
+
+### Etapa 2: evolução (9 tabelas)
+| Tabela | Observação |
+|---|---|
+| `life_areas` | Entra com colunas `area_id` opcionais em `habits`, `routines` e `behaviors`. Adicionar coluna opcional é instantâneo no PostgreSQL. |
+| `coping_strategies`, `impulse_event_strategies` | Estratégias de enfrentamento e se cada uma ajudou. |
+| `goals`, `goal_milestones`, `goal_habits`, `goal_behaviors`, `goal_progress_entries` | Metas e objetivos. |
+| `daily_summaries` | No MVP, os gráficos de evolução são calculados direto dos registros, o que basta nesse volume. Esta tabela entra como cache quando o volume pedir. |
+
+### Etapa 3: expansão comercial (5 tabelas)
+`plans`, `plan_entitlements`, `subscriptions`, `user_entitlement_overrides`, `billing_events`. Esta etapa também traz o papel `app_worker`. A IA virá depois, com tabelas próprias que ainda não estão contadas aqui.
+
+---
+
+## 2. Modelo definitivo do MVP: relacionamentos
 
 ```
-users ─1:1─ user_profiles
-  │ ├─1:N─ sessions / accounts / user_consents / audit_logs
-  │ ├─1:N─ subscriptions ─N:1─ plans ─1:N─ plan_entitlements
-  │ └─1:N─ user_entitlement_overrides
-  │
-  ├─1:N─ life_areas ─(opcional)─┬─ habits
-  │                             ├─ routines
-  │                             ├─ behaviors
-  │                             └─ goals
-  │
-  ├─1:N─ habits ─1:N─ habit_logs
-  │
-  ├─1:N─ routines ─1:N─ routine_activities ─(opcional)─ habits
-  │          └──1:N─ routine_runs ─1:N─ routine_activity_logs ─N:1─ routine_activities
-  │
-  ├─1:N─ behaviors ─1:N─ impulse_events ─N:N─ triggers           (impulse_event_triggers)
-  │                                     └─N:N─ coping_strategies (impulse_event_strategies)
-  │
-  ├─1:N─ mood_entries ─N:N─ emotions (global)
-  ├─1:N─ journal_entries
-  │
-  ├─1:N─ goals ─┬─ goals (pai → filhas)
-  │             ├─1:N─ goal_milestones
-  │             ├─1:N─ goal_progress_entries
-  │             ├─N:N─ habits    (goal_habits)
-  │             └─N:N─ behaviors (goal_behaviors)
-  │
-  └─1:N─ daily_summaries
+users (autenticação: só app_auth acessa)
+ ├─1:N─ sessions, accounts
+ ├─1:1─ user_profiles            fuso, idioma, início da semana
+ ├─1:1─ user_data_keys           chave de dados do usuário (cifrada)
+ ├─1:N─ user_consents            aceites versionados (LGPD)
+ ├─1:N─ audit_logs               user_id vira NULL se a conta for excluída
+ │
+ ├─1:N─ habits ─1:N─ habit_logs                        (1 por hábito por dia)
+ │
+ ├─1:N─ routines ─1:N─ routine_activities ─(opcional)→ habits
+ │          └─1:N─ routine_runs ─1:N─ routine_activity_logs ─N:1→ routine_activities
+ │                 (1 por rotina por dia)   (passo e execução da MESMA rotina)
+ │
+ ├─1:N─ behaviors ─1:N─ impulse_events ─N:N─ triggers   (impulse_event_triggers)
+ │
+ ├─1:N─ mood_entries ─N:N─ emotions (catálogo global, só leitura)
+ └─1:N─ journal_entries          (1 reflexão por dia, 1 revisão por semana)
 ```
 
-**Regras de exclusão**
-- Excluir o usuário apaga em cascata todos os dados dele (direito de eliminação da LGPD). Nos `audit_logs`, o `user_id` vira NULL (log anonimizado).
-- Excluir uma área, hábito ou meta-pai **não apaga** o que aponta para ela opcionalmente: a referência vira NULL.
-- Excluir um hábito, rotina, comportamento ou meta apaga os registros filhos (logs, execuções, impulsos, marcos).
-- No uso normal, entidades configuráveis são **arquivadas** (`archived_at`), não apagadas. Assim o histórico e as sequências se preservam.
-- Um plano em uso não pode ser apagado (`RESTRICT`).
+**Regras que valem em todas as tabelas**
+- Toda tabela de dados tem `user_id`.
+- Ligações obrigatórias usam **FK composta `(id, user_id)`**: o banco não aceita ligar dados de usuários diferentes.
+- A única ligação opcional do MVP (passo de rotina → hábito) é protegida pelo trigger `enforce_same_owner`.
+- Excluir a conta apaga tudo em cascata, inclusive a chave de dados do usuário (ver seção 5).
+- Hábitos, rotinas, comportamentos e gatilhos são **arquivados**, não apagados, para preservar o histórico.
 
 ---
 
-## 3. Regras de segurança
+## 3. Como a identidade chega à conexão PostgreSQL
 
-### 3.1 Isolamento por usuário: 3 camadas
-1. **Aplicação.** O `user_id` vem **só da sessão** no servidor, nunca do corpo da requisição ou da URL. Repositórios exigem o contexto do usuário.
-2. **Integridade no banco.**
-   - Referências obrigatórias entre dados do usuário usam **FK composta `(id, user_id)`**. Exemplo: `habit_logs(habit_id, user_id) → habits(id, user_id)`. É impossível registrar um check-in do usuário A num hábito do usuário B, mesmo com bug na API.
-   - Referências opcionais (área, meta-pai, hábito de uma atividade) usam FK simples, para permitir `SET NULL`, mais o trigger `enforce_same_owner`, que rejeita referência a dado de outro usuário.
-3. **Row Level Security** em 24 tabelas de domínio. A política padrão é `user_id = current_app_user_id()`.
-   - A API abre uma transação por requisição com `set_config('app.user_id', …, true)`. É compatível com o pooler do Neon (PgBouncer em modo transaction).
-   - Sem contexto, o valor é NULL e **nenhuma linha fica visível** (falha fechada).
-   - `FORCE ROW LEVEL SECURITY` também vale para o dono da tabela.
-
-### 3.2 Papéis no Postgres (menor privilégio)
-| Papel | Uso | Pode |
+**Papéis de banco**
+| Papel | Quem usa | Acessa |
 |---|---|---|
-| `app_owner` | Só o CI, para migrations (conexão direta) | DDL |
-| `app_runtime` | API (conexão pooled) | DML nas tabelas do usuário, sujeito a RLS. Só lê catálogos e assinaturas. Só insere auditoria. |
-| `app_worker` | Jobs e webhooks | Escreve assinaturas e `billing_events`. Nas tabelas de domínio, também com contexto de usuário (sem `BYPASSRLS`). |
+| `neondb_owner` | Só o CI, para migrations (conexão direta) | Dono do schema |
+| `app_auth` | Better Auth | Só `users`, `sessions`, `accounts`, `verifications`, e inserção em `audit_logs` |
+| `app_runtime` | API (conexão pooled) | Só as tabelas de dados, todas com RLS. Nenhum acesso às tabelas de autenticação. |
 
-As senhas ficam no console do Neon e nas variáveis da Vercel, nunca no repositório.
+**Fluxo de cada requisição**
 
-### 3.3 Exceções conscientes
-- **Tabelas de autenticação** (`users`, `sessions`, `accounts`, `verifications`) ficam **sem RLS**: o login acontece antes de existir contexto de usuário. O acesso fica restrito por código ao módulo do Better Auth. Evolução possível: um papel `app_auth` dedicado.
-- **Catálogos globais** (`emotions`, `plans`, `plan_entitlements`) não têm `user_id` e são só leitura para a aplicação.
+1. O navegador envia o cookie de sessão. É `httpOnly` e `Secure`, e o Better Auth assina o token com HMAC.
+2. O middleware da API chama `auth.api.getSession()`. O Better Auth, conectado como `app_auth`, confere a assinatura e a sessão no banco e devolve `{ session.token, user }`. Sem sessão válida, a resposta é **401** e a requisição não chega ao banco de dados.
+3. O handler chama `withUserContext(session.token, tx => …)`, que abre **uma transação interativa do Prisma** na conexão `app_runtime`. O primeiro comando é:
+   ```sql
+   SELECT set_config('app.session_token', $1, true);  -- parâmetro, nunca texto concatenado
+   ```
+   - O `true` torna o valor **local à transação**: ele some no `COMMIT` ou no `ROLLBACK`.
+   - Por isso, uma conexão reaproveitada pelo pooler do Neon (PgBouncer em modo transaction) **nunca herda** a identidade da requisição anterior.
+4. Em cada consulta, as políticas RLS avaliam `user_id = (SELECT current_app_user_id())`. Essa função:
+   - é `SECURITY DEFINER`, com `search_path` fixo;
+   - **resolve o usuário a partir do token**, consultando `sessions`, e exige sessão não expirada e conta não excluída;
+   - é avaliada uma única vez por consulta (InitPlan), com busca pelo índice único de `sessions.token`.
+5. Mesmo assim, os repositórios filtram por `userId` (vindo da sessão), como defesa em profundidade.
+6. Ao final da transação, o contexto desaparece.
 
-### 3.4 Dados sensíveis (LGPD)
-Impulsos, gatilhos, diário e humor podem revelar dados de saúde, que são **dados sensíveis** pela LGPD (art. 5º, II). Por isso:
-- **Cifragem na aplicação** (AES-256-GCM) dos campos de texto livre: `journal_entries.title/content`, `impulse_events.notes`, `mood_entries.note` e `behaviors.motivation`.
-  - Formato versionado (`v1:iv:tag:ciphertext`), que permite trocar a chave.
-  - Mesmo quem tiver acesso ao banco ou a um backup não lê esses textos.
-  - `word_count` permite estatísticas sem decifrar.
-- O Neon já cifra os dados em disco e usa TLS em trânsito.
-- Consentimento específico para dados sensíveis (`user_consents.type = SENSITIVE_DATA`).
-- Exportação dos dados e exclusão com carência (`users.deleted_at`, depois exclusão definitiva em cascata).
+**Por que usar o token e não um `user_id`?** Um parâmetro de configuração pode ser alterado por qualquer código que rode na conexão. Se a aplicação mandasse só o `user_id`, um bug ou uma injeção de SQL bastaria para "virar" outro usuário. Com o token, seria preciso conhecer **o token de sessão válido da vítima**. O `app_runtime` não tem acesso à tabela `sessions` para descobri-lo, e uma sessão revogada deixa de valer no banco na mesma hora.
 
-### 3.5 Verificação contínua
-- O CI roda uma consulta (no fim de `constraints-rls.sql`) que **falha se alguma tabela com `user_id` estiver sem RLS**.
-- Testes de acesso indevido (IDOR): o usuário B tenta ler e alterar dados do usuário A em cada endpoint, e o teste exige 404.
+**Custo:** um `BEGIN`, um `set_config` e um `COMMIT` por requisição, mais uma busca indexada por consulta. Na prática, poucos milissegundos.
+
+**Detalhe técnico:** a API usa `@prisma/adapter-neon` (Pool sobre WebSocket), que suporta transações interativas. O adaptador HTTP (`PrismaNeonHttp`) não suporta e não será usado na API.
 
 ---
 
-## 4. Duplicidade e inconsistências
+## 4. Por que o `app_runtime` não consegue contornar o RLS
 
-| Risco | Proteção no banco |
+| Vetor de ataque | Proteção |
 |---|---|
-| Check-in duplicado (duplo clique, sincronização offline) | `UNIQUE (habit_id, date)`. A API faz upsert. |
-| Rotina executada duas vezes no mesmo dia | `UNIQUE (routine_id, date)` e `UNIQUE (run_id, activity_id)`. |
-| Passo de uma rotina registrado na execução de outra | FKs compostas com `routine_id` nos dois lados. |
-| Dados ligados entre usuários diferentes | FKs compostas `(id, user_id)` + trigger de mesmo dono + RLS. |
-| Dois hábitos, áreas, gatilhos etc. com o mesmo nome | `UNIQUE (user_id, name) WHERE archived_at IS NULL` com `citext`: "Ler" = "ler". Itens arquivados liberam o nome. |
-| Duas reflexões no mesmo dia / duas revisões na mesma semana | Índice único parcial em `journal_entries`. |
-| Duas assinaturas vigentes | `UNIQUE (user_id) WHERE status IN (TRIALING, ACTIVE, PAST_DUE)`. |
-| Webhook de pagamento processado duas vezes | `UNIQUE (provider, provider_event_id)`. |
-| Duas medições de progresso no mesmo dia | `UNIQUE (goal_id, date)`. |
-| Duas fotos diárias para o mesmo dia | PK `(user_id, date)`. |
-| Valores fora da escala | CHECKs: humor, energia e estresse 1–5; intensidade 1–10; valores ≥ 0; dias da semana 0–6. |
-| Configuração incoerente | CHECKs: hábito de quantidade exige meta; frequência por dias exige dias; X vezes por semana fica entre 1 e 7; datas finais ≥ iniciais. |
-| Hierarquia de metas cíclica ou profunda | CHECK `parent_id <> id` + trigger de no máximo 2 níveis. |
-| Resumo diário incoerente | CHECK: cumpridos ≤ previstos, resistidos ≤ total, taxa entre 0 e 1. |
-| Dia "errado" por fuso horário | Datas do usuário em `DATE` local, calculadas com o fuso do perfil e congeladas no registro (`local_date`). Instantes em `TIMESTAMPTZ`. |
-| Mudar a frequência de um hábito distorce o histórico | `daily_summaries` congela o previsto e o cumprido de cada dia encerrado (`is_final`). |
+| Papel com `BYPASSRLS` herdado | No Neon, papéis criados pelo Console, pela API ou pelo CLI entram no `neon_superuser`, que tem **BYPASSRLS e pg_read_all_data** (documentação oficial do Neon). **Por isso os papéis da aplicação são criados só por SQL**, com `NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION NOINHERIT`. |
+| Ser dono da tabela (o dono ignora o RLS) | O dono é o `neondb_owner`; os papéis da aplicação não são donos de nada. Além disso, `FORCE ROW LEVEL SECURITY` vale em todas as tabelas. |
+| Desligar o RLS (`ALTER TABLE … DISABLE`) | Só o dono pode, e o papel da aplicação não é dono. |
+| `TRUNCATE` (que ignora o RLS) | Não é concedido aos papéis da aplicação. |
+| `SET ROLE` para um papel privilegiado | `NOINHERIT` e nenhuma participação em outros papéis. |
+| Criar views, funções ou triggers para escalar privilégio | Sem `CREATE` no schema (`REVOKE ALL ON SCHEMA public FROM PUBLIC`). |
+| `SET row_security = off` | Para papel sem BYPASSRLS, o PostgreSQL gera erro em vez de mostrar os dados. |
+| Forjar identidade | A identidade vem do token da sessão (seção 3), não de um valor arbitrário. |
+| Sequestro de `search_path` na função `SECURITY DEFINER` | `SET search_path = pg_catalog, public` e `EXECUTE` revogado de `PUBLIC`. |
+| Views futuras | Regra: toda view usa `security_invoker = true`. Sem isso, a view roda com os direitos do dono e ignora o RLS. |
+| Vazamento da credencial do dono | A string de conexão do `neondb_owner` fica só nos segredos do CI, num ambiente protegido do GitHub. Nunca vai para a Vercel. |
+| Erro humano numa migration futura | O CI roda 4 verificações no catálogo do PostgreSQL (fim de `constraints-rls.sql`) e **bloqueia o merge** se alguma falhar. |
 
-**Fonte da verdade e cache.** Os registros (`habit_logs`, `impulse_events`, `mood_entries`…) são a verdade. As sequências em `habits`/`behaviors` e os `daily_summaries` são caches recalculados na mesma transação da escrita. Se divergirem, um job os reconstrói.
-
-**Escolhas técnicas validadas**
-- IDs UUIDv7 gerados pelo Prisma.
-- Valores numéricos em `DECIMAL`, sem erro de arredondamento.
-- Textos com tamanho máximo, contra abuso e payloads gigantes.
-- Índices em todas as FKs e nas consultas por `(user_id, data)`.
+**Senhas dos papéis**
+- Defina uma senha temporária por SQL, via `psql`. Não use o SQL Editor, que guarda histórico.
+- Em seguida, rotacione com `neon roles reset-password`. A rotação não altera atributos nem participações, e a senha final nunca aparece em `pg_stat_statements`.
+- Os papéis existem por branch e são copiados para as branches filhas.
 
 ---
 
-## 5. Expansão futura
+## 5. Proteção das chaves de criptografia
 
-O modelo foi pensado para crescer **sem reescrever tabelas**:
+**Criptografia em envelope**, só com o módulo `crypto` nativo do Node:
 
-| Evolução | Como encaixa |
+```
+KEK (chave mestra, 256 bits) ──cifra──▶ DEK do usuário (256 bits, em user_data_keys)
+                                          └──cifra──▶ textos sensíveis do usuário
+```
+
+| Tema | Regra |
 |---|---|
-| Novos recursos pagos | Nova `feature_key` em `plan_entitlements`. Não precisa de migration. |
-| Lembretes e notificações push | Novas tabelas `reminders` (ligada a hábito ou rotina) e `push_subscriptions`. |
-| Compartilhar com terapeuta, coach ou parceiro de responsabilidade | Tabela `access_grants` (dono, convidado, escopo, expiração) + política RLS adicional de leitura. |
-| Times e B2B (empresas, clínicas) | `workspaces` + `workspace_members` (papel). Coluna `workspace_id` nas tabelas compartilháveis. A RLS ganha uma segunda condição. |
-| Permissões detalhadas (RBAC) | `roles`, `permissions`, `role_permissions`, partindo do `role` global atual. |
-| Gamificação | Catálogo global `achievements` + `user_achievements`. |
-| Modelos prontos ("rotina matinal") | Catálogo global `habit_templates` / `routine_templates`. |
-| Insights com IA e busca semântica | Tabela `insights`. O pgvector já está disponível no Neon, para embeddings (respeitando a cifragem). |
-| Integrações (calendário, wearables) | `integration_accounts` + `external_events`. |
-| Emoções e gatilhos personalizados | `user_id` opcional no catálogo `emotions` (global + do usuário). |
-| Volume alto | Particionar `habit_logs`/`impulse_events` por tempo, ler relatórios em réplicas de leitura do Neon, agregados semanais e mensais em `*_summaries`. |
-| Exportação LGPD assíncrona | `data_export_requests` (status e link temporário). |
+| Onde fica a KEK | Variável de ambiente **Sensitive** da Vercel (`DATA_KEK_V1`). Depois de criada, não pode ser lida no painel. Uma chave diferente por ambiente (produção, preview, desenvolvimento); preview e dev **nunca** usam a chave de produção. |
+| Onde a KEK nunca fica | No repositório, no banco, em logs, no Sentry ou no bundle do front. O Vite só expõe variáveis com prefixo `VITE_`; a KEK fica só na API e é validada na inicialização. |
+| DEK por usuário | Gerada no primeiro uso, cifrada pela KEK com AES-256-GCM e AAD = id do usuário. Fica em memória só durante a requisição. |
+| Cifragem dos campos | AES-256-GCM, nonce aleatório de 96 bits, formato versionado (`enc:v1:…`). O **AAD** amarra o texto cifrado a `tabela.coluna:id_da_linha:user_id`, então copiar o texto cifrado de outra linha ou de outro usuário gera erro ao decifrar. |
+| Campos cifrados no MVP | `journal_entries.title` e `content`, `impulse_events.notes`, `mood_entries.note`, `behaviors.motivation`. |
+| Separação de riscos | Vazamento só do banco: textos ilegíveis. Vazamento só das variáveis da Vercel: nenhum dado. É preciso ter os dois. |
+| Exclusão definitiva (LGPD) | Excluir a conta apaga a DEK, e os textos cifrados que restarem nos backups e no histórico do Neon ficam **permanentemente ilegíveis** (crypto-shredding). |
+| Rotação da KEK | Cria `DATA_KEK_V2` e um job recifra todas as DEKs, que são pequenas e rápidas. **Os dados não são recifrados.** A V1 é desativada no fim. |
+| Comprometimento de um usuário | Gera uma nova DEK e recifra só os campos desse usuário. |
+| Cópia de segurança da KEK | Cofre de senhas, com **2 guardiões** (você e um backup confiável). **Perder a KEK = perder os textos cifrados.** É o risco mais grave do desenho. |
+| Evolução | Antes da etapa comercial, migrar a KEK para um KMS (AWS KMS em `sa-east-1` ou GCP KMS). Só as DEKs são recifradas, sem tocar nos dados. |
+| Limitação conhecida | Quem controlar o servidor **enquanto ele roda** consegue decifrar. Isso vale para qualquer cifragem feita na aplicação. |
 
 ---
 
-## 6. Pontos para decisão
+## 6. Compatibilidade entre Prisma 7 e Better Auth (verificada)
 
-1. **Cifragem de campos sensíveis** (recomendado: sim, desde o início). Custo: sem busca textual no diário e nas notas, e gestão de chave.
-2. **Preview features do Prisma** (`partialIndexes`, `postgresqlExtensions`). Recomendado: sim. A alternativa é manter esses índices em SQL manual, com risco de divergência nas migrations.
-3. **RLS desde a primeira migration** (recomendado: sim).
-4. **Escalas**: humor, energia e estresse de 1–5 e intensidade de impulso de 1–10. Confirmar.
-5. **Escopo do comportamento**: `QUIT` (abandonar) e `REDUCE` (reduzir) bastam no início?
+| Verificação | Resultado |
+|---|---|
+| Dependências declaradas do `better-auth@1.7.29` e do `@better-auth/prisma-adapter` | `prisma` / `@prisma/client` `^5 \|\| ^6 \|\| ^7` ✅ |
+| `prisma generate` (Prisma 7.10.1, gerador `prisma-client`) com o schema do MVP | ✅ |
+| `betterAuth` + `prismaAdapter` + `PrismaNeon` + `generateId: uuidv7`, compilado com TypeScript em modo `strict` | ✅ sem erros |
+| Transação interativa com `set_config` (o `withUserContext`), compilada com TypeScript | ✅ |
+| Gerador de schema do próprio Better Auth contra o nosso schema | ✅ "schema is already up to date": nenhum campo faltando |
+| Formato dos IDs | O Better Auth aceita função própria de ID; usaremos UUIDv7, compatível com as colunas `uuid` |
+| Token de sessão | O Better Auth grava o token em `sessions.token`, e o cookie leva esse token assinado. É isso que permite a verificação no banco (seção 3). |
+
+**Observações**
+- O CLI antigo `@better-auth/cli` está marcado como descontinuado no npm. O resultado vale para a checagem, mas o projeto não dependerá dele.
+- A tag `latest` do Prisma no npm aponta para uma RC (8.0.0-rc). Fixamos a **7.10.1** no lockfile.
+- **Ainda não testado:** login real contra um banco. Essa validação acontece na Fase 1, nos testes de integração que rodam numa branch temporária do Neon.
+
+---
+
+## 7. Estratégia de migrations
+
+1. **Geração:** `prisma migrate dev --create-only` → o SQL de segurança da etapa é **anexado ao mesmo `migration.sql`** → commit. Cada migration é atômica e já entra com RLS e grants.
+2. **Regra:** toda migration que cria uma tabela com `user_id` traz RLS, política e grants **no mesmo arquivo**. O CI garante a regra.
+3. **Ordem planejada:**
+   - `0001_init_mvp`: 22 tabelas, papéis, identidade, CHECKs, RLS e emoções iniciais.
+   - `0002_evolution`: etapa 2, com `area_id` opcional nas tabelas existentes.
+   - `0003_commercial`: etapa 3, com o papel `app_worker`.
+4. **Ambientes no Neon:**
+   - `dev`: branch filha de `production`, para desenvolvimento.
+   - **Uma branch temporária por PR:** o CI roda `prisma migrate deploy` e a suíte de isolamento. A branch é apagada ao fechar o PR.
+   - `production`: só via GitHub Action com **aprovação manual**, usando a conexão direta do `neondb_owner`.
+5. **Proibido em produção:** `db push`, `migrate dev` e `migrate reset`. O CI roda `prisma migrate diff` para detectar divergência entre o schema e as migrations.
+6. **Antes de cada migration em produção:** criar uma branch de backup (`backup/pre-000X`). No plano Free, o histórico de restauração é de só 6 horas.
+7. **Sem destruição em um passo:** remoções e renomeações seguem expand–contract (adicionar → migrar → remover em outra versão).
+8. **Versões fixas:** Prisma 7.10.1 no lockfile. As preview features (`partialIndexes`, `postgresqlExtensions`) só mudam em upgrade deliberado.
+
+---
+
+## 8. Testes que comprovam o isolamento
+
+Todos rodam no CI, numa branch temporária do Neon, e **bloqueiam o merge** se falharem. A lista de tabelas testadas **vem do catálogo do banco**: uma tabela nova entra automaticamente nos testes.
+
+**Banco de dados (conectando como `app_runtime`, com dados dos usuários A e B em todas as tabelas)**
+| # | Teste | Esperado |
+|---|---|---|
+| 1 | Sem contexto | 0 linhas em todas as tabelas; inserções rejeitadas |
+| 2 | Contexto de A | Só dados de A, nas contagens exatas |
+| 3 | Escrita cruzada: inserir com `user_id` de B, alterar ou apagar linhas de B, mudar `user_id` de A para B | Rejeitado, ou 0 linhas afetadas |
+| 4 | Ligação cruzada: log de A no hábito de B, passo de A ligado a hábito de B, gatilho de B num impulso de A | Erro de FK ou do trigger |
+| 5 | Identidade forjada: `app.user_id` manual, token inventado, sessão expirada, sessão revogada, conta excluída | 0 linhas |
+| 6 | Reaproveitamento de conexão: transação de A e, em seguida, outra transação na mesma conexão sem contexto | 0 linhas |
+| 7 | Privilégios: ler `sessions`/`accounts`/`users`, `TRUNCATE`, `DISABLE RLS`, `CREATE`, `SET ROLE`, ler `audit_logs`, alterar `user_data_keys`, apagar consentimentos, escrever em `emotions`, `SET row_security = off` | Todos negados |
+| 8 | Catálogo: verificações (a)–(d) de `constraints-rls.sql` | 0 linhas |
+
+**API (com os usuários A e B)**
+| # | Teste | Esperado |
+|---|---|---|
+| 9 | Matriz de acesso indevido (IDOR): B usa IDs de A em **todos** os endpoints e métodos | 404 (não revela que o recurso existe) |
+| 10 | Listagens | Só dados próprios |
+| 11 | `userId` enviado no corpo da requisição | Ignorado |
+| 12 | Sem cookie, cookie adulterado, cookie depois do logout | 401 |
+
+**Criptografia e LGPD**
+| # | Teste | Esperado |
+|---|---|---|
+| 13 | Ler a coluna cifrada direto do banco | Nenhum texto legível |
+| 14 | Copiar o texto cifrado de A para uma linha de B ou para outra coluna | Erro ao decifrar |
+| 15 | Excluir a conta de A | Todos os dados de A somem, os de B ficam intactos, a auditoria fica anonimizada e a DEK de A é destruída |
+| 16 | Logs da aplicação | Sem textos sensíveis nem tokens |
+
+---
+
+## 9. Decisões para aprovação
+
+1. **Identidade verificada pelo token da sessão no banco** (recomendado). A alternativa é passar só o `user_id`: mais simples, porém mais fraca.
+2. **Rotinas no MVP** (recomendado, pois o produto se chama "Hábitos e rotinas"). Se forem para a etapa 2, o MVP cai para 18 tabelas.
+3. **KEK em variável Sensitive da Vercel no MVP**, com migração para um KMS antes da etapa comercial.
+4. **Guardiões da KEK:** quem guarda a cópia de segurança.
+5. **Preview features do Prisma** (`partialIndexes`, `postgresqlExtensions`) com a versão fixada.
+6. **Plano Free do Neon** até o beta, com branches de backup antes de cada migration.

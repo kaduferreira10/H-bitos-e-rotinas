@@ -1,5 +1,6 @@
 // =============================================================================
-// PROPOSTA DE MODELAGEM — aguardando aprovação. NÃO executar migrations.
+// MODELO DO MVP (ETAPA 1) — aguardando aprovação. NÃO executar migrations.
+// Alvo final (36 tabelas): schema.full.prisma
 // Nome técnico provisório: "app" (sem identidade de marca).
 // Prisma 7.10.x (estável) · PostgreSQL 18 (Neon)
 //
@@ -117,34 +118,6 @@ enum JournalEntryType {
   GRATITUDE
 }
 
-enum GoalStatus {
-  ACTIVE
-  PAUSED
-  ACHIEVED
-  ABANDONED
-}
-
-enum PlanInterval {
-  NONE // plano gratuito
-  MONTH
-  YEAR
-}
-
-enum SubscriptionStatus {
-  TRIALING
-  ACTIVE
-  PAST_DUE
-  CANCELED
-  EXPIRED
-}
-
-enum BillingProvider {
-  STRIPE
-  ASAAS
-  MERCADO_PAGO
-  MANUAL
-}
-
 // -----------------------------------------------------------------------------
 // 1. IDENTIDADE E ACESSO (formato Better Auth) — sem RLS, acesso só pelo módulo de auth
 // -----------------------------------------------------------------------------
@@ -160,23 +133,18 @@ model User {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  sessions             Session[]
-  accounts             Account[]
-  profile              UserProfile?
-  consents             UserConsent[]
-  lifeAreas            LifeArea[]
-  habits               Habit[]
-  routines             Routine[]
-  behaviors            Behavior[]
-  triggers             Trigger[]
-  copingStrategies     CopingStrategy[]
-  moodEntries          MoodEntry[]
-  journalEntries       JournalEntry[]
-  goals                Goal[]
-  dailySummaries       DailySummary[]
-  subscriptions        Subscription[]
-  entitlementOverrides UserEntitlementOverride[]
-  auditLogs            AuditLog[]
+  sessions       Session[]
+  accounts       Account[]
+  profile        UserProfile?
+  consents       UserConsent[]
+  habits         Habit[]
+  routines       Routine[]
+  behaviors      Behavior[]
+  triggers       Trigger[]
+  moodEntries    MoodEntry[]
+  journalEntries JournalEntry[]
+  auditLogs      AuditLog[]
+  dataKey        UserDataKey?
 
   @@map("users")
 }
@@ -268,40 +236,12 @@ model UserConsent {
 }
 
 // -----------------------------------------------------------------------------
-// 3. ORGANIZAÇÃO — áreas da vida (Saúde, Carreira, Finanças...)
-// -----------------------------------------------------------------------------
-
-model LifeArea {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  name       String    @db.Citext
-  color      String?   @db.VarChar(20)
-  icon       String?   @db.VarChar(40)
-  position   Int       @default(0)
-  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  habits    Habit[]
-  routines  Routine[]
-  behaviors Behavior[]
-  goals     Goal[]
-
-  @@unique([id, userId])
-  @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
-  @@index([userId])
-  @@map("life_areas")
-}
-
-// -----------------------------------------------------------------------------
 // 4. HÁBITOS
 // -----------------------------------------------------------------------------
 
 model Habit {
   id                String        @id @default(uuid(7)) @db.Uuid
   userId            String        @map("user_id") @db.Uuid
-  areaId            String?       @map("area_id") @db.Uuid
   name              String        @db.Citext
   description       String?       @db.VarChar(1000)
   type              HabitType     @default(BOOLEAN)
@@ -324,15 +264,12 @@ model Habit {
   updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  area              LifeArea?         @relation(fields: [areaId], references: [id], onDelete: SetNull)
   logs              HabitLog[]
   routineActivities RoutineActivity[]
-  goalLinks         GoalHabit[]
 
   @@unique([id, userId])
   @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
   @@index([userId, archivedAt])
-  @@index([areaId])
   @@map("habits")
 }
 
@@ -361,7 +298,6 @@ model HabitLog {
 model Routine {
   id          String    @id @default(uuid(7)) @db.Uuid
   userId      String    @map("user_id") @db.Uuid
-  areaId      String?   @map("area_id") @db.Uuid
   name        String    @db.Citext
   description String?   @db.VarChar(1000)
   timeOfDay   TimeOfDay @default(ANYTIME) @map("time_of_day")
@@ -373,7 +309,6 @@ model Routine {
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  area       LifeArea?         @relation(fields: [areaId], references: [id], onDelete: SetNull)
   activities RoutineActivity[]
   runs       RoutineRun[]
 
@@ -453,7 +388,6 @@ model RoutineActivityLog {
 model Behavior {
   id                String           @id @default(uuid(7)) @db.Uuid
   userId            String           @map("user_id") @db.Uuid
-  areaId            String?          @map("area_id") @db.Uuid
   name              String           @db.Citext
   description       String?          @db.VarChar(1000)
   motivation        String? /// @encrypted — "por que quero mudar"
@@ -472,10 +406,8 @@ model Behavior {
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  area      LifeArea?      @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  events    ImpulseEvent[]
-  goalLinks GoalBehavior[]
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events ImpulseEvent[]
 
   @@unique([id, userId])
   @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
@@ -503,25 +435,6 @@ model Trigger {
   @@map("triggers")
 }
 
-/// Catálogo de estratégias de enfrentamento do usuário ("respirar 5 min", "caminhar")
-model CopingStrategy {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  userId      String    @map("user_id") @db.Uuid
-  name        String    @db.Citext
-  description String?   @db.VarChar(500)
-  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user   User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  events ImpulseEventStrategy[]
-
-  @@unique([id, userId])
-  @@unique([userId, name], where: raw("archived_at IS NULL")) // nome único entre ativos, sem diferenciar maiúsculas
-  @@index([userId])
-  @@map("coping_strategies")
-}
-
 /// Registro de impulso (vontade) e/ou ocorrência do comportamento
 model ImpulseEvent {
   id              String         @id @default(uuid(7)) @db.Uuid
@@ -539,9 +452,8 @@ model ImpulseEvent {
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  behavior   Behavior               @relation(fields: [behaviorId, userId], references: [id, userId], onDelete: Cascade)
-  triggers   ImpulseEventTrigger[]
-  strategies ImpulseEventStrategy[]
+  behavior Behavior              @relation(fields: [behaviorId, userId], references: [id, userId], onDelete: Cascade)
+  triggers ImpulseEventTrigger[]
 
   @@unique([id, userId])
   @@index([userId, localDate])
@@ -560,20 +472,6 @@ model ImpulseEventTrigger {
   @@id([eventId, triggerId])
   @@index([triggerId])
   @@map("impulse_event_triggers")
-}
-
-model ImpulseEventStrategy {
-  userId     String   @map("user_id") @db.Uuid
-  eventId    String   @map("event_id") @db.Uuid
-  strategyId String   @map("strategy_id") @db.Uuid
-  helpful    Boolean? // a estratégia ajudou?
-
-  event    ImpulseEvent   @relation(fields: [eventId, userId], references: [id, userId], onDelete: Cascade)
-  strategy CopingStrategy @relation(fields: [strategyId, userId], references: [id, userId], onDelete: Cascade)
-
-  @@id([eventId, strategyId])
-  @@index([strategyId])
-  @@map("impulse_event_strategies")
 }
 
 // -----------------------------------------------------------------------------
@@ -647,230 +545,26 @@ model JournalEntry {
 }
 
 // -----------------------------------------------------------------------------
-// 9. METAS E OBJETIVOS
+// CRIPTOGRAFIA — chave de dados por usuário (envelope encryption)
 // -----------------------------------------------------------------------------
 
-/// Objetivo (parent_id nulo) → metas filhas (parent_id preenchido). Profundidade máx. 2.
-model Goal {
-  id           String     @id @default(uuid(7)) @db.Uuid
-  userId       String     @map("user_id") @db.Uuid
-  areaId       String?    @map("area_id") @db.Uuid
-  parentId     String?    @map("parent_id") @db.Uuid
-  title        String     @db.VarChar(160)
-  description  String?    @db.VarChar(2000)
-  status       GoalStatus @default(ACTIVE)
-  startDate    DateTime?  @map("start_date") @db.Date
-  targetDate   DateTime?  @map("target_date") @db.Date
-  // metas mensuráveis (ex.: "correr 10 km", "ler 12 livros")
-  targetValue  Decimal?   @map("target_value") @db.Decimal(12, 2)
-  currentValue Decimal?   @map("current_value") @db.Decimal(12, 2) // cache do último progresso
-  unit         String?    @db.VarChar(30)
-  achievedAt   DateTime?  @map("achieved_at") @db.Timestamptz(3)
-  position     Int        @default(0)
-  archivedAt   DateTime?  @map("archived_at") @db.Timestamptz(3)
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  area          LifeArea?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  parent        Goal?               @relation("GoalHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
-  children      Goal[]              @relation("GoalHierarchy")
-  milestones    GoalMilestone[]
-  habitLinks    GoalHabit[]
-  behaviorLinks GoalBehavior[]
-  progress      GoalProgressEntry[]
-
-  @@unique([id, userId])
-  @@index([userId, status])
-  @@index([parentId])
-  @@map("goals")
-}
-
-model GoalMilestone {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  userId      String    @map("user_id") @db.Uuid
-  goalId      String    @map("goal_id") @db.Uuid
-  title       String    @db.VarChar(160)
-  dueDate     DateTime? @map("due_date") @db.Date
-  completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
-  position    Int       @default(0)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  goal Goal @relation(fields: [goalId, userId], references: [id, userId], onDelete: Cascade)
-
-  @@index([goalId, position])
-  @@index([userId])
-  @@map("goal_milestones")
-}
-
-model GoalHabit {
-  userId  String @map("user_id") @db.Uuid
-  goalId  String @map("goal_id") @db.Uuid
-  habitId String @map("habit_id") @db.Uuid
-
-  goal  Goal  @relation(fields: [goalId, userId], references: [id, userId], onDelete: Cascade)
-  habit Habit @relation(fields: [habitId, userId], references: [id, userId], onDelete: Cascade)
-
-  @@id([goalId, habitId])
-  @@index([habitId])
-  @@map("goal_habits")
-}
-
-model GoalBehavior {
-  userId     String @map("user_id") @db.Uuid
-  goalId     String @map("goal_id") @db.Uuid
-  behaviorId String @map("behavior_id") @db.Uuid
-
-  goal     Goal     @relation(fields: [goalId, userId], references: [id, userId], onDelete: Cascade)
-  behavior Behavior @relation(fields: [behaviorId, userId], references: [id, userId], onDelete: Cascade)
-
-  @@id([goalId, behaviorId])
-  @@index([behaviorId])
-  @@map("goal_behaviors")
-}
-
-model GoalProgressEntry {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  goalId    String   @map("goal_id") @db.Uuid
-  date      DateTime @db.Date
-  value     Decimal  @db.Decimal(12, 2)
-  note      String?  @db.VarChar(500)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  goal Goal @relation(fields: [goalId, userId], references: [id, userId], onDelete: Cascade)
-
-  @@unique([goalId, date]) // 1 medição por meta por dia (upsert)
-  @@index([userId])
-  @@map("goal_progress_entries")
-}
-
-// -----------------------------------------------------------------------------
-// 10. HISTÓRICO DE EVOLUÇÃO (derivado — pode ser reconstruído a partir dos registros)
-// -----------------------------------------------------------------------------
-
-model DailySummary {
-  userId              String   @map("user_id") @db.Uuid
-  date                DateTime @db.Date
-  habitsScheduled     Int      @default(0) @map("habits_scheduled")
-  habitsCompleted     Int      @default(0) @map("habits_completed")
-  habitCompletionRate Decimal? @map("habit_completion_rate") @db.Decimal(5, 4) // 0–1
-  routinesScheduled   Int      @default(0) @map("routines_scheduled")
-  routinesCompleted   Int      @default(0) @map("routines_completed")
-  impulsesTotal       Int      @default(0) @map("impulses_total")
-  impulsesResisted    Int      @default(0) @map("impulses_resisted")
-  lapses              Int      @default(0)
-  moodAvg             Decimal? @map("mood_avg") @db.Decimal(3, 2)
-  energyAvg           Decimal? @map("energy_avg") @db.Decimal(3, 2)
-  stressAvg           Decimal? @map("stress_avg") @db.Decimal(3, 2)
-  journalEntries      Int      @default(0) @map("journal_entries")
-  isFinal             Boolean  @default(false) @map("is_final") // dia encerrado/congelado
-  computedAt          DateTime @default(now()) @map("computed_at") @db.Timestamptz(3)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@id([userId, date])
-  @@map("daily_summaries")
-}
-
-// -----------------------------------------------------------------------------
-// 11. PLANOS, ASSINATURAS E PERMISSÕES (entitlements)
-// -----------------------------------------------------------------------------
-
-/// Catálogo GLOBAL de planos (somente leitura para a aplicação)
-model Plan {
-  id          String       @id @default(uuid(7)) @db.Uuid
-  code        String       @unique @db.VarChar(40) // "free", "pro"
-  name        String       @db.VarChar(80)
-  description String?      @db.VarChar(500)
-  priceCents  Int          @default(0) @map("price_cents")
-  currency    String       @default("BRL") @db.Char(3)
-  interval    PlanInterval @default(NONE)
-  trialDays   Int          @default(0) @map("trial_days") @db.SmallInt
-  isActive    Boolean      @default(true) @map("is_active")
-  isPublic    Boolean      @default(true) @map("is_public")
-  position    Int          @default(0)
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  entitlements  PlanEntitlement[]
-  subscriptions Subscription[]
-
-  @@map("plans")
-}
-
-/// O que cada plano permite: "habits.max" = 5, "insights.ai" = enabled...
-model PlanEntitlement {
-  id         String  @id @default(uuid(7)) @db.Uuid
-  planId     String  @map("plan_id") @db.Uuid
-  featureKey String  @map("feature_key") @db.VarChar(80)
-  enabled    Boolean @default(true)
-  limitValue Int?    @map("limit_value") // null = ilimitado
-
-  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
-
-  @@unique([planId, featureKey])
-  @@map("plan_entitlements")
-}
-
-model Subscription {
-  id                     String             @id @default(uuid(7)) @db.Uuid
-  userId                 String             @map("user_id") @db.Uuid
-  planId                 String             @map("plan_id") @db.Uuid
-  status                 SubscriptionStatus
-  provider               BillingProvider
-  providerCustomerId     String?            @map("provider_customer_id") @db.VarChar(255)
-  providerSubscriptionId String?            @unique @map("provider_subscription_id") @db.VarChar(255)
-  currentPeriodStart     DateTime?          @map("current_period_start") @db.Timestamptz(3)
-  currentPeriodEnd       DateTime?          @map("current_period_end") @db.Timestamptz(3)
-  trialEndsAt            DateTime?          @map("trial_ends_at") @db.Timestamptz(3)
-  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
-  canceledAt             DateTime?          @map("canceled_at") @db.Timestamptz(3)
-  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  plan Plan @relation(fields: [planId], references: [id], onDelete: Restrict)
-
-  @@unique([userId], where: raw("status IN ('TRIALING', 'ACTIVE', 'PAST_DUE')")) // no máx. 1 assinatura vigente
-  @@index([userId, status])
-  @@map("subscriptions")
-}
-
-/// Exceções por usuário (beta testers, cortesias, suporte)
-model UserEntitlementOverride {
-  userId     String    @map("user_id") @db.Uuid
-  featureKey String    @map("feature_key") @db.VarChar(80)
-  enabled    Boolean   @default(true)
-  limitValue Int?      @map("limit_value")
-  reason     String?   @db.VarChar(200)
-  expiresAt  DateTime? @map("expires_at") @db.Timestamptz(3)
+/// DEK (chave de dados) do usuário, cifrada pela KEK (chave mestra fora do banco).
+/// Apagar esta linha torna ilegíveis todos os textos cifrados do usuário,
+/// inclusive em backups e no histórico do Neon (crypto-shredding).
+model UserDataKey {
+  userId     String    @id @map("user_id") @db.Uuid
+  wrappedKey Bytes     @map("wrapped_key") // DEK cifrada com AES-256-GCM pela KEK
+  kekVersion Int       @map("kek_version") @db.SmallInt // qual KEK cifrou (rotação)
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  rotatedAt  DateTime? @map("rotated_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@id([userId, featureKey])
-  @@map("user_entitlement_overrides")
-}
-
-/// Webhooks de pagamento (idempotência). Sistema — acesso só pelo worker.
-model BillingEvent {
-  id              String          @id @default(uuid(7)) @db.Uuid
-  provider        BillingProvider
-  providerEventId String          @map("provider_event_id") @db.VarChar(255)
-  type            String          @db.VarChar(100)
-  payload         Json
-  receivedAt      DateTime        @default(now()) @map("received_at") @db.Timestamptz(3)
-  processedAt     DateTime?       @map("processed_at") @db.Timestamptz(3)
-  error           String?
-
-  @@unique([provider, providerEventId])
-  @@map("billing_events")
+  @@map("user_data_keys")
 }
 
 // -----------------------------------------------------------------------------
-// 12. AUDITORIA (append-only)
+// AUDITORIA (append-only)
 // -----------------------------------------------------------------------------
 
 model AuditLog {
