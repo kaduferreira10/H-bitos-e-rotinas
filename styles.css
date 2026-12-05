@@ -93,7 +93,7 @@ main { padding: 0 16px; max-width: 640px; margin: 0 auto; }
 .why { grid-column: 1 / -1; font-size: 13px; font-style: italic; color: var(--muted); margin: 0; }
 .plus {
   width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer;
-  background: var(--k); color: #111; font-size: 22px; font-weight: 700;
+  background: var(--k); color: var(--on-kind, #111); font-size: 22px; font-weight: 700;
 }
 .plus:active { transform: scale(.94); }
 
@@ -195,3 +195,22 @@ textarea { resize: vertical; }
 .login a { color: var(--primary); font-weight: 600; }
 
 [hidden] { display: none !important; }
+
+/* Aparência */
+.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.theme-opt {
+  border: 2px solid var(--surface-2); border-radius: 14px; padding: 8px; cursor: pointer;
+  background: var(--tb); color: var(--tt); display: grid; gap: 6px; text-align: left; font-size: 13px;
+}
+.theme-opt.active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+.theme-opt .mini { display: grid; gap: 4px; }
+.theme-opt .mini i { display: block; height: 10px; border-radius: 4px; background: var(--ts); }
+.theme-opt .mini i:first-child { background: var(--ta); width: 60%; }
+.theme-opt.auto { background: linear-gradient(135deg, #f3f4f8 50%, #14161c 50%); }
+.theme-opt.auto span { background: var(--surface); color: var(--text); border-radius: 6px; padding: 0 6px; justify-self: start; }
+.accents { display: flex; flex-wrap: wrap; gap: 12px; }
+.accent-opt {
+  width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--surface); cursor: pointer;
+  background: var(--ac); box-shadow: 0 0 0 2px var(--surface-2);
+}
+.accent-opt.active { box-shadow: 0 0 0 3px var(--text); }

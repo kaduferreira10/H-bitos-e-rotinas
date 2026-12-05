@@ -10,7 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
+  <script src="theme.js?v=7"></script>
 </head>
 <body>
   <header class="topbar">
@@ -67,6 +68,13 @@
 
     <!-- AJUSTES -->
     <section id="view-ajustes" class="view">
+      <div class="panel">
+        <h2>Aparência</h2>
+        <h3>Tema</h3>
+        <div class="themes" id="themes"></div>
+        <h3>Cor de destaque</h3>
+        <div class="accents" id="accents"></div>
+      </div>
       <div class="panel" id="panel-account" hidden>
         <h2>Conta e sincronização</h2>
         <p><span id="account-email"></span><br><small class="muted" id="sync-status"></small></p>
@@ -85,7 +93,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.2</p>
+      <p class="muted center">Hábitos e Rotinas · v0.3</p>
     </section>
   </main>
 
@@ -208,6 +216,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=6';
+import * as sync from './sync.js?v=7';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -96,7 +96,7 @@ function render() {
   if (currentView === 'cards') renderCards();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') renderStats();
-  if (currentView === 'ajustes') renderAccount();
+  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); }
 }
 
 /* ================= Cards ================= */
@@ -401,6 +401,25 @@ function renderStats() {
       <h2>📓 Reflexões</h2>
       <p>${refl.length} reflexão(ões) no período${avgMood ? ` · humor médio ${MOODS[Math.round(avgMood)]} (${num(avgMood)}/5)` : ''}.</p>
     </div>`;
+}
+
+/* ================= Aparência ================= */
+function renderAppearance() {
+  const { THEMES, ACCENTS, read, resolve } = window.Theme;
+  const pref = read();
+  const accentFor = t => (THEMES[resolve(t)].dark ? ACCENTS[pref.accent]?.dark : ACCENTS[pref.accent]?.light) || '#6c8cff';
+  $('#themes').innerHTML =
+    `<button class="theme-opt auto ${pref.theme === 'auto' ? 'active' : ''}" data-theme="auto"><div class="mini" style="height:34px"></div><span>Automático</span></button>` +
+    Object.entries(THEMES).map(([k, t]) => `
+      <button class="theme-opt ${pref.theme === k ? 'active' : ''}" data-theme="${k}"
+        style="--tb:${t.bg};--tt:${t.text};--ts:${t.surface2};--ta:${accentFor(k)}">
+        <div class="mini"><i></i><i></i><i></i></div>${t.label}
+      </button>`).join('');
+  const dark = THEMES[resolve(pref.theme)].dark;
+  $('#accents').innerHTML = Object.entries(ACCENTS).map(([k, a]) =>
+    `<button class="accent-opt ${pref.accent === k ? 'active' : ''}" data-accent="${k}" style="--ac:${dark ? a.dark : a.light}" aria-label="${a.label}" title="${a.label}"></button>`).join('');
+  $$('#themes [data-theme]').forEach(b => b.onclick = () => { window.Theme.set({ theme: b.dataset.theme }); renderAppearance(); });
+  $$('#accents [data-accent]').forEach(b => b.onclick = () => { window.Theme.set({ accent: b.dataset.accent }); renderAppearance(); });
 }
 
 /* ================= Ajustes ================= */
