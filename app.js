@@ -1,4 +1,4 @@
-import * as sync from './sync.js';
+import * as sync from './sync.js?v=6';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
