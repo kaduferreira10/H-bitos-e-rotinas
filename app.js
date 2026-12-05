@@ -1,0 +1,433 @@
+'use strict';
+
+/* ================= Dados ================= */
+const STORE_KEY = 'habitos-rotinas:v1';
+
+const KINDS = {
+  vicio:       { label: 'Vício',       plural: 'Vícios',       bad: true },
+  habito_ruim: { label: 'Hábito ruim', plural: 'Hábitos ruins', bad: true },
+  habito:      { label: 'Hábito bom',  plural: 'Hábitos bons', bad: false },
+  rotina:      { label: 'Rotina',      plural: 'Rotinas',      bad: false },
+};
+const GOALS = { parar: 'Parar', reduzir: 'Reduzir', manter: 'Manter', aumentar: 'Fazer mais' };
+const MOODS = ['', '😞', '😕', '😐', '🙂', '😄'];
+
+const state = load();
+
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [] };
+  } catch (_) { /* dados corrompidos: começa vazio */ }
+  return { items: [], logs: [], reflections: [] };
+}
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ================= Utilidades ================= */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const brl = n => (n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const num = n => (Math.round((n || 0) * 10) / 10).toLocaleString('pt-BR');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DAY = 86400000;
+
+function startOfDay(t = Date.now()) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+function dayKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
+function toLocalInput(t) { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
+function fmtDate(t) {
+  const d = new Date(t), today = startOfDay();
+  const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (t >= today) return `Hoje, ${time}`;
+  if (t >= today - DAY) return `Ontem, ${time}`;
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }) + `, ${time}`;
+}
+const item = id => state.items.find(i => i.id === id);
+const logsOf = id => state.logs.filter(l => l.itemId === id);
+const logCost = l => (l.cost != null ? l.cost : (item(l.itemId)?.cost || 0) * l.qty);
+const isBad = it => KINDS[it.kind]?.bad;
+
+function sumSince(id, since) {
+  let qty = 0, cost = 0;
+  for (const l of state.logs) if (l.itemId === id && l.ts >= since) { qty += l.qty; cost += logCost(l); }
+  return { qty, cost };
+}
+
+/** Vícios: dias desde o último registro. Hábitos: dias seguidos com registro. */
+function streak(it) {
+  const logs = logsOf(it.id);
+  if (isBad(it)) {
+    const from = logs.length ? Math.max(...logs.map(l => l.ts)) : it.createdAt;
+    return Math.floor((startOfDay() - startOfDay(from)) / DAY);
+  }
+  const days = new Set(logs.map(l => dayKey(l.ts)));
+  let d = startOfDay(), n = 0;
+  if (!days.has(dayKey(d))) d -= DAY; // ainda dá tempo de fazer hoje
+  while (days.has(dayKey(d))) { n++; d -= DAY; }
+  return n;
+}
+
+let toastTimer;
+function toast(msg, undo) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button>Desfazer</button>' : '');
+  if (undo) $('button', t).onclick = () => { undo(); t.classList.remove('show'); };
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+/* ================= Navegação ================= */
+const TITLES = { cards: 'Meus cards', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
+let currentView = 'cards';
+function go(view) {
+  currentView = view;
+  $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
+  $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  $('#screen-title').textContent = TITLES[view];
+  $('#fab').hidden = view !== 'cards';
+  render();
+  window.scrollTo(0, 0);
+}
+$$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
+
+function render() {
+  if (currentView === 'cards') renderCards();
+  if (currentView === 'diario') renderReflections();
+  if (currentView === 'resumo') renderStats();
+}
+
+/* ================= Cards ================= */
+let filter = 'todos';
+
+function renderCards() {
+  const today = startOfDay(), monthAgo = today - 29 * DAY;
+
+  // resumo do dia
+  let spentToday = 0, spentMonth = 0, badToday = 0;
+  for (const l of state.logs) {
+    const it = item(l.itemId); if (!it) continue;
+    if (l.ts >= today) { spentToday += logCost(l); if (isBad(it)) badToday += l.qty; }
+    if (l.ts >= monthAgo) spentMonth += logCost(l);
+  }
+  $('#today-summary').innerHTML = `
+    <div class="stat"><b>${brl(spentToday)}</b><small>gasto hoje</small></div>
+    <div class="stat"><b>${brl(spentMonth)}</b><small>últimos 30 dias</small></div>
+    <div class="stat"><b>${num(badToday)}</b><small>recaídas hoje</small></div>`;
+
+  // filtros
+  const opts = [['todos', 'Todos'], ...Object.entries(KINDS).map(([k, v]) => [k, v.plural])];
+  $('#filters').innerHTML = opts.map(([k, l]) =>
+    `<button class="chip ${filter === k ? 'active' : ''}" data-f="${k}">${l}</button>`).join('');
+  $$('#filters .chip').forEach(c => c.onclick = () => { filter = c.dataset.f; renderCards(); });
+
+  const order = Object.keys(KINDS);
+  const list = state.items
+    .filter(i => filter === 'todos' || i.kind === filter)
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.level - a.level);
+
+  $('#cards-empty').hidden = state.items.length > 0;
+  $('#cards').innerHTML = list.map(it => {
+    const t = sumSince(it.id, today), m = sumSince(it.id, monthAgo), s = streak(it);
+    const over = it.limit != null && t.qty > it.limit;
+    const streakTxt = isBad(it)
+      ? `<span class="${s > 0 ? 'good' : ''}">🧘 ${s} dia${s === 1 ? '' : 's'} sem</span>`
+      : `<span class="${s > 0 ? 'good' : ''}">🔥 ${s} dia${s === 1 ? '' : 's'} seguidos</span>`;
+    return `
+    <article class="card" style="--k: var(--${it.kind})" data-id="${it.id}">
+      <div class="card-head">
+        <span class="emoji">${esc(it.emoji || '•')}</span>
+        <div style="min-width:0">
+          <div class="name">${esc(it.name)}</div>
+          <span class="badge">${KINDS[it.kind].label}</span><span class="dots">${'●'.repeat(it.level)}${'○'.repeat(5 - it.level)}</span>
+        </div>
+      </div>
+      <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">+1</button>
+      <div class="card-meta">
+        <span class="${over ? 'over' : ''}">Hoje: <b>${num(t.qty)}</b>${it.limit != null ? ` / ${it.limit}` : ''} ${esc(it.unit)}</span>
+        ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
+        ${streakTxt}
+      </div>
+      ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
+    </article>`;
+  }).join('');
+
+  $$('#cards .card').forEach(c => c.onclick = e => {
+    const plus = e.target.closest('[data-plus]');
+    if (plus) { quickLog(plus.dataset.plus); e.stopPropagation(); return; }
+    openDetail(c.dataset.id);
+  });
+  // toque longo no +1 abre o registro detalhado
+  $$('#cards [data-plus]').forEach(b => {
+    let timer;
+    b.addEventListener('pointerdown', () => { timer = setTimeout(() => { timer = 'fired'; openLog(b.dataset.plus); }, 500); });
+    const cancel = () => { if (timer !== 'fired') clearTimeout(timer); };
+    b.addEventListener('pointerup', cancel); b.addEventListener('pointerleave', cancel);
+    b.addEventListener('click', e => { if (timer === 'fired') { e.stopPropagation(); timer = null; } }, true);
+  });
+}
+
+function quickLog(id) {
+  const it = item(id);
+  const log = { id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' };
+  state.logs.push(log); save(); render();
+  if (navigator.vibrate) navigator.vibrate(15);
+  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); save(); render(); });
+}
+
+/* ---------- Criar / editar card ---------- */
+const dlgItem = $('#dlg-item'), formItem = $('#form-item');
+let editingId = null;
+formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
+formItem.health.oninput = () => $('#health-out').value = formItem.health.value;
+
+function openItem(id) {
+  editingId = id || null;
+  const it = id ? item(id) : { emoji: '🍺', name: '', kind: 'vicio', level: 3, goal: 'reduzir', unit: 'vez', cost: 0, limit: null, health: 0, why: '' };
+  $('#dlg-item-title').textContent = id ? 'Editar card' : 'Novo card';
+  for (const k of ['emoji', 'name', 'kind', 'level', 'goal', 'unit', 'cost', 'health', 'why']) formItem[k].value = it[k] ?? '';
+  formItem.limit.value = it.limit ?? '';
+  $('#level-out').value = it.level; $('#health-out').value = it.health;
+  $('#btn-delete-item').hidden = !id;
+  dlgItem.showModal();
+}
+$('#fab').onclick = () => openItem();
+
+formItem.onsubmit = e => {
+  if (e.submitter?.value !== 'save') return;
+  const f = formItem;
+  const data = {
+    emoji: f.emoji.value.trim(), name: f.name.value.trim(), kind: f.kind.value,
+    level: +f.level.value, goal: f.goal.value, unit: f.unit.value.trim() || 'vez',
+    cost: parseFloat(f.cost.value) || 0, limit: f.limit.value === '' ? null : +f.limit.value,
+    health: +f.health.value, why: f.why.value.trim(),
+  };
+  if (editingId) Object.assign(item(editingId), data);
+  else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
+  save(); render();
+};
+
+$('#btn-delete-item').onclick = () => {
+  const it = item(editingId);
+  if (!confirm(`Excluir "${it.name}" e todos os seus registros?`)) return;
+  state.items = state.items.filter(i => i.id !== editingId);
+  state.logs = state.logs.filter(l => l.itemId !== editingId);
+  state.reflections.forEach(r => { if (r.itemId === editingId) r.itemId = null; });
+  save(); dlgItem.close(); render();
+};
+
+/* ---------- Registro detalhado ---------- */
+const dlgLog = $('#dlg-log'), formLog = $('#form-log');
+let loggingId = null;
+function openLog(id) {
+  loggingId = id;
+  const it = item(id);
+  $('#dlg-log-title').textContent = `${it.emoji} Registrar · ${it.name}`;
+  formLog.qty.value = 1;
+  formLog.cost.value = '';
+  formLog.cost.placeholder = it.cost ? `${it.cost.toFixed(2)} por ${it.unit}` : '0,00';
+  formLog.ts.value = toLocalInput(Date.now());
+  formLog.note.value = '';
+  dlgLog.showModal();
+}
+formLog.onsubmit = e => {
+  if (e.submitter?.value !== 'save') return;
+  const ts = formLog.ts.value ? new Date(formLog.ts.value).getTime() : Date.now();
+  state.logs.push({
+    id: uid(), itemId: loggingId, ts,
+    qty: parseFloat(formLog.qty.value) || 0,
+    cost: formLog.cost.value === '' ? null : parseFloat(formLog.cost.value),
+    note: formLog.note.value.trim(),
+  });
+  save(); render();
+  if (dlgDetail.open) openDetail(loggingId);
+  toast('Registrado');
+};
+
+/* ---------- Detalhes ---------- */
+const dlgDetail = $('#dlg-detail');
+let detailId = null;
+function openDetail(id) {
+  detailId = id;
+  const it = item(id), today = startOfDay();
+  const w = sumSince(id, today - 6 * DAY), m = sumSince(id, today - 29 * DAY), all = sumSince(id, 0);
+  const days = (Date.now() - it.createdAt) / DAY;
+  const perYear = days >= 7 ? all.cost / days * 365 : m.cost / 30 * 365;
+
+  // barras dos últimos 14 dias
+  const bars = [], labels = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = today - i * DAY;
+    bars.push(state.logs.filter(l => l.itemId === id && l.ts >= d && l.ts < d + DAY).reduce((s, l) => s + l.qty, 0));
+    labels.push(new Date(d).getDate());
+  }
+  const max = Math.max(1, ...bars);
+
+  const logs = logsOf(id).sort((a, b) => b.ts - a.ts).slice(0, 30);
+  const healthTxt = it.health ? `Dano à saúde ${'❤️'.repeat(it.health)}${'🤍'.repeat(5 - it.health)}` : '';
+
+  $('#detail-body').innerHTML = `
+    <div style="--k: var(--${it.kind})">
+      <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
+      <p class="muted"><span class="badge">${KINDS[it.kind].label}</span> · nível ${it.level}/5 · objetivo: ${GOALS[it.goal]}${healthTxt ? ' · ' + healthTxt : ''}</p>
+      ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
+      <div class="kpis">
+        <div class="stat"><b>${num(w.qty)}</b><small>${esc(it.unit)} em 7 dias</small></div>
+        <div class="stat"><b>${num(m.qty)}</b><small>${esc(it.unit)} em 30 dias</small></div>
+        ${it.cost || all.cost ? `
+        <div class="stat"><b>${brl(m.cost)}</b><small>gasto em 30 dias</small></div>
+        <div class="stat"><b>${brl(perYear)}</b><small>projeção em 1 ano</small></div>` : ''}
+      </div>
+      <h3>Últimos 14 dias</h3>
+      <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
+      <div class="bars-labels">${labels.map(l => `<span>${l}</span>`).join('')}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
+        <h3 style="margin:0">Registros</h3>
+        <button class="btn" id="btn-log-detail">＋ Registrar</button>
+      </div>
+      <div>${logs.length ? logs.map(l => `
+        <div class="log-row">
+          <span>${fmtDate(l.ts)} · <b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}</span>
+          <button class="btn" data-del-log="${l.id}" aria-label="Apagar registro">🗑️</button>
+        </div>`).join('') : '<p class="muted">Nenhum registro ainda.</p>'}
+      </div>
+    </div>`;
+  $('#btn-log-detail').onclick = () => openLog(id);
+  $$('[data-del-log]').forEach(b => b.onclick = () => {
+    const log = state.logs.find(l => l.id === b.dataset.delLog);
+    state.logs = state.logs.filter(l => l !== log); save(); render(); openDetail(id);
+    toast('Registro apagado', () => { state.logs.push(log); save(); render(); openDetail(id); });
+  });
+  if (!dlgDetail.open) dlgDetail.showModal();
+}
+$('#btn-close-detail').onclick = () => dlgDetail.close();
+$('#btn-edit-item').onclick = () => { dlgDetail.close(); openItem(detailId); };
+$('#btn-reflect-item').onclick = () => { dlgDetail.close(); openReflection(detailId); };
+
+// fechar modal tocando fora
+for (const d of $$('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
+
+/* ================= Diário ================= */
+const dlgRef = $('#dlg-reflection'), formRef = $('#form-reflection');
+
+function openReflection(itemId = '') {
+  formRef.itemId.innerHTML = '<option value="">Geral</option>' +
+    state.items.map(i => `<option value="${i.id}">${esc(i.emoji)} ${esc(i.name)}</option>`).join('');
+  formRef.itemId.value = itemId;
+  formRef.text.value = '';
+  formRef.mood.value = '3';
+  dlgRef.showModal();
+}
+$('#btn-new-reflection').onclick = () => openReflection();
+formRef.onsubmit = e => {
+  if (e.submitter?.value !== 'save') return;
+  state.reflections.push({
+    id: uid(), ts: Date.now(), itemId: formRef.itemId.value || null,
+    mood: +formRef.mood.value, text: formRef.text.value.trim(),
+  });
+  save();
+  if (currentView !== 'diario') go('diario'); else render();
+};
+
+function renderReflections() {
+  const list = [...state.reflections].sort((a, b) => b.ts - a.ts);
+  $('#reflections-empty').hidden = list.length > 0;
+  $('#reflections').innerHTML = list.map(r => {
+    const it = r.itemId && item(r.itemId);
+    return `<article class="entry">
+      <header><span>${MOODS[r.mood]} ${fmtDate(r.ts)}${it ? ` · ${esc(it.emoji)} ${esc(it.name)}` : ''}</span>
+      <button class="del" data-del-ref="${r.id}" aria-label="Apagar">🗑️</button></header>
+      <p>${esc(r.text)}</p></article>`;
+  }).join('');
+  $$('[data-del-ref]').forEach(b => b.onclick = () => {
+    if (!confirm('Apagar esta reflexão?')) return;
+    state.reflections = state.reflections.filter(r => r.id !== b.dataset.delRef); save(); render();
+  });
+}
+
+/* ================= Resumo ================= */
+let period = 30;
+$$('#period .chip').forEach(c => c.onclick = () => {
+  period = +c.dataset.p;
+  $$('#period .chip').forEach(x => x.classList.toggle('active', x === c));
+  renderStats();
+});
+
+function renderStats() {
+  const since = startOfDay() - (period - 1) * DAY;
+  if (!state.items.length) { $('#stats').innerHTML = '<p class="empty">Crie cards e registre para ver o resumo.</p>'; return; }
+
+  const rows = state.items.map(it => ({ it, ...sumSince(it.id, since) }));
+  const totalCost = rows.reduce((s, r) => s + r.cost, 0);
+  const badCost = rows.filter(r => isBad(r.it)).reduce((s, r) => s + r.cost, 0);
+  // "pontos de dano": quantidade × dano à saúde × nível
+  const harm = rows.filter(r => isBad(r.it)).map(r => ({ ...r, score: r.qty * (r.it.health || 0) * r.it.level / 5 }));
+  const harmTotal = harm.reduce((s, r) => s + r.score, 0);
+  const goodDone = rows.filter(r => !isBad(r.it)).reduce((s, r) => s + r.qty, 0);
+  const refl = state.reflections.filter(r => r.ts >= since);
+  const avgMood = refl.length ? refl.reduce((s, r) => s + r.mood, 0) / refl.length : 0;
+
+  const bar = (list, key, fmt) => {
+    const max = Math.max(1e-9, ...list.map(r => r[key]));
+    return list.filter(r => r[key] > 0).sort((a, b) => b[key] - a[key]).map(r => `
+      <div class="rank-row" style="--k: var(--${r.it.kind})">
+        <span>${esc(r.it.emoji)}</span><span>${esc(r.it.name)}</span><b>${fmt(r[key])}</b>
+        <div class="meter"><i style="width:${r[key] / max * 100}%"></i></div>
+      </div>`).join('') || '<p class="muted">Nada registrado no período.</p>';
+  };
+
+  $('#stats').innerHTML = `
+    <div class="panel">
+      <h2>💸 Financeiro</h2>
+      <div class="big-number">${brl(badCost)}</div>
+      <p class="muted">gastos com vícios e hábitos ruins em ${period} dias — ritmo de <b>${brl(badCost / period * 365)}</b> por ano.
+      ${totalCost !== badCost ? `<br>Total geral (inclui hábitos bons): ${brl(totalCost)}.` : ''}</p>
+      ${bar(rows, 'cost', brl)}
+    </div>
+    <div class="panel">
+      <h2>❤️ Saúde</h2>
+      <div class="big-number">${num(harmTotal)} <small class="muted">pontos de dano</small></div>
+      <p class="muted">Quantidade × dano à saúde × nível do vício. Quanto menor, melhor.</p>
+      ${bar(harm, 'score', num)}
+    </div>
+    <div class="panel">
+      <h2>🌱 Hábitos e rotinas</h2>
+      <p class="muted">${num(goodDone)} registros de coisas boas no período.</p>
+      ${bar(rows.filter(r => !isBad(r.it)), 'qty', num)}
+    </div>
+    <div class="panel">
+      <h2>📓 Reflexões</h2>
+      <p>${refl.length} reflexão(ões) no período${avgMood ? ` · humor médio ${MOODS[Math.round(avgMood)]} (${num(avgMood)}/5)` : ''}.</p>
+    </div>`;
+}
+
+/* ================= Ajustes ================= */
+$('#btn-export').onclick = () => {
+  const blob = new Blob([JSON.stringify({ app: 'habitos-rotinas', version: 1, exportedAt: new Date().toISOString(), ...state }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `habitos-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#input-import').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return;
+  try {
+    const d = JSON.parse(await file.text());
+    if (!Array.isArray(d.items)) throw new Error();
+    if (!confirm('Substituir os dados atuais pelos do backup?')) return;
+    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || [];
+    save(); toast('Backup importado'); go('cards');
+  } catch { alert('Arquivo de backup inválido.'); }
+  e.target.value = '';
+};
+$('#btn-reset').onclick = () => {
+  if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
+  state.items = []; state.logs = []; state.reflections = []; save(); go('cards');
+};
+
+/* ================= Início ================= */
+go('cards');
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

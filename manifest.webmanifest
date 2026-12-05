@@ -1,0 +1,14 @@
+{
+  "name": "Hábitos e Rotinas",
+  "short_name": "Hábitos",
+  "description": "Controle pessoal de vícios, hábitos e rotina.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14161c",
+  "theme_color": "#14161c",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

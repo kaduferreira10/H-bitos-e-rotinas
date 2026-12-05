@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Hábitos e Rotinas</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="screen-title">Meus cards</h1>
+  </header>
+
+  <main>
+    <!-- CARDS -->
+    <section id="view-cards" class="view active">
+      <div class="summary" id="today-summary"></div>
+      <div class="filters" id="filters"></div>
+      <div id="cards" class="cards"></div>
+      <p class="empty" id="cards-empty" hidden>
+        Nenhum card ainda. Toque em <strong>＋</strong> para criar o primeiro vício, hábito ou rotina.
+      </p>
+    </section>
+
+    <!-- DIÁRIO -->
+    <section id="view-diario" class="view">
+      <button class="btn primary block" id="btn-new-reflection">✍️ Nova reflexão</button>
+      <div id="reflections" class="list"></div>
+      <p class="empty" id="reflections-empty" hidden>
+        Escreva como você está se sentindo, o que te levou a um vício hoje ou o que você conquistou.
+      </p>
+    </section>
+
+    <!-- RESUMO -->
+    <section id="view-resumo" class="view">
+      <div class="period" id="period">
+        <button data-p="7" class="chip">7 dias</button>
+        <button data-p="30" class="chip active">30 dias</button>
+        <button data-p="365" class="chip">1 ano</button>
+      </div>
+      <div id="stats"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section id="view-ajustes" class="view">
+      <div class="panel">
+        <h2>Backup</h2>
+        <p class="muted">Seus dados ficam salvos apenas neste aparelho. Exporte um backup de vez em quando.</p>
+        <button class="btn block" id="btn-export">⬇️ Exportar backup (.json)</button>
+        <label class="btn block">⬆️ Importar backup
+          <input type="file" id="input-import" accept="application/json" hidden>
+        </label>
+      </div>
+      <div class="panel">
+        <h2>Zona de perigo</h2>
+        <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
+      </div>
+      <p class="muted center">Hábitos e Rotinas · v0.1</p>
+    </section>
+  </main>
+
+  <button class="fab" id="fab" aria-label="Novo card">＋</button>
+
+  <nav class="tabbar">
+    <button data-view="cards" class="active"><span>🗂️</span>Cards</button>
+    <button data-view="diario"><span>📓</span>Diário</button>
+    <button data-view="resumo"><span>📊</span>Resumo</button>
+    <button data-view="ajustes"><span>⚙️</span>Ajustes</button>
+  </nav>
+
+  <!-- Modal: criar/editar card -->
+  <dialog id="dlg-item">
+    <form method="dialog" id="form-item">
+      <h2 id="dlg-item-title">Novo card</h2>
+      <div class="row">
+        <label class="w-emoji">Ícone<input name="emoji" maxlength="4" value="🍺"></label>
+        <label class="grow">Nome<input name="name" required placeholder="Ex.: Cerveja, Apostas, Academia"></label>
+      </div>
+      <label>Classificação
+        <select name="kind">
+          <option value="vicio">Vício</option>
+          <option value="habito_ruim">Hábito ruim</option>
+          <option value="habito">Hábito bom</option>
+          <option value="rotina">Rotina</option>
+        </select>
+      </label>
+      <label>Nível de intensidade: <output id="level-out">3</output>/5
+        <input type="range" name="level" min="1" max="5" value="3">
+      </label>
+      <label>Objetivo
+        <select name="goal">
+          <option value="parar">Parar</option>
+          <option value="reduzir">Reduzir</option>
+          <option value="manter">Manter</option>
+          <option value="aumentar">Fazer mais</option>
+        </select>
+      </label>
+      <div class="row">
+        <label class="grow">Unidade<input name="unit" placeholder="dose, aposta, min…" value="vez"></label>
+        <label class="grow">Custo por unidade (R$)<input name="cost" type="number" step="0.01" min="0" value="0" inputmode="decimal"></label>
+      </div>
+      <div class="row">
+        <label class="grow">Limite diário<input name="limit" type="number" min="0" step="1" placeholder="sem limite" inputmode="numeric"></label>
+        <label class="grow">Dano à saúde: <output id="health-out">0</output>/5
+          <input type="range" name="health" min="0" max="5" value="0">
+        </label>
+      </div>
+      <label>Por que quero mudar isso?
+        <textarea name="why" rows="2" placeholder="Sua motivação aparece no card como lembrete"></textarea>
+      </label>
+      <div class="actions">
+        <button type="button" class="btn danger" id="btn-delete-item" hidden>Excluir</button>
+        <span class="grow"></span>
+        <button value="cancel" formnovalidate class="btn">Cancelar</button>
+        <button value="save" class="btn primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: registrar -->
+  <dialog id="dlg-log">
+    <form method="dialog" id="form-log">
+      <h2 id="dlg-log-title">Registrar</h2>
+      <div class="row">
+        <label class="grow">Quantidade<input name="qty" type="number" min="0" step="any" value="1" inputmode="decimal"></label>
+        <label class="grow">Valor gasto (R$)<input name="cost" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      </div>
+      <label>Quando<input name="ts" type="datetime-local"></label>
+      <label>Gatilho / contexto (opcional)
+        <input name="note" placeholder="Ex.: estresse, festa, tédio…">
+      </label>
+      <div class="actions">
+        <span class="grow"></span>
+        <button value="cancel" formnovalidate class="btn">Cancelar</button>
+        <button value="save" class="btn primary">Registrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: detalhes do card -->
+  <dialog id="dlg-detail">
+    <div class="detail">
+      <div id="detail-body"></div>
+      <div class="actions">
+        <button class="btn" id="btn-edit-item">✏️ Editar</button>
+        <button class="btn" id="btn-reflect-item">✍️ Refletir</button>
+        <span class="grow"></span>
+        <button class="btn primary" id="btn-close-detail">Fechar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: reflexão -->
+  <dialog id="dlg-reflection">
+    <form method="dialog" id="form-reflection">
+      <h2>Reflexão</h2>
+      <label>Sobre
+        <select name="itemId"></select>
+      </label>
+      <fieldset class="moods">
+        <legend>Como você está?</legend>
+        <label><input type="radio" name="mood" value="1"><span>😞</span></label>
+        <label><input type="radio" name="mood" value="2"><span>😕</span></label>
+        <label><input type="radio" name="mood" value="3" checked><span>😐</span></label>
+        <label><input type="radio" name="mood" value="4"><span>🙂</span></label>
+        <label><input type="radio" name="mood" value="5"><span>😄</span></label>
+      </fieldset>
+      <label>O que está pensando?
+        <textarea name="text" rows="6" required placeholder="O que aconteceu? O que sentiu? O que pode fazer diferente amanhã?"></textarea>
+      </label>
+      <div class="actions">
+        <span class="grow"></span>
+        <button value="cancel" formnovalidate class="btn">Cancelar</button>
+        <button value="save" class="btn primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
