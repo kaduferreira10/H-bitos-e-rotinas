@@ -59,6 +59,7 @@ function errMsg(e) {
   if (/already exists|USER_ALREADY_EXISTS/i.test(m)) return 'Já existe uma conta com esse e-mail. Use "Entrar".';
   if (/password.*(short|least)/i.test(m)) return 'A senha precisa ter pelo menos 8 caracteres.';
   if (/verif/i.test(m)) return 'Confirme seu e-mail pelo link enviado e depois entre.';
+  if (/invalid origin/i.test(m)) return 'Este site ainda não foi autorizado no Neon Auth (domínio permitido).';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão com o servidor.';
   return m || 'Erro desconhecido.';
 }
