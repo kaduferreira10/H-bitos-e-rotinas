@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=19';
+import * as sync from './sync.js?v=20';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -248,6 +248,7 @@ function openQuick(id) {
   $('#quick-label').firstChild.textContent = money_ ? 'Valor (R$)' : 'Tempo (minutos)';
   formQuick.value.step = money_ ? '0.01' : '1';
   formQuick.value.value = ''; formQuick.note.value = '';
+  renderTrigChips($('#quick-triggers'));
   $$('#form-quick [name=mood]').forEach(r => { r.checked = false; });
   const recent = [...new Set(logsOf(id).sort((a, b) => b.ts - a.ts).map(l => money_ ? l.cost : l.qty).filter(v => v > 0))].slice(0, 3);
   const chips = money_ ? recent : [...new Set([15, 30, 60, 120, 180, ...recent])].sort((a, b) => a - b).slice(0, 6);
@@ -259,7 +260,7 @@ function openQuick(id) {
 formQuick.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
   const it = item(quickId), v = parseFloat(formQuick.value.value) || 0, money_ = impactOf(it) === 'dinheiro';
-  const log = { id: uid(), itemId: quickId, ts: Date.now(), qty: money_ ? 1 : v, cost: money_ ? v : null, note: formQuick.note.value.trim() };
+  const log = { id: uid(), itemId: quickId, ts: Date.now(), qty: money_ ? 1 : v, cost: money_ ? v : null, note: buildNote(chosenTriggers($('#quick-triggers')), formQuick.note.value.trim()) };
   state.logs.push(log);
   const mood = +($('#form-quick [name=mood]:checked')?.value || 0);
   if (mood) addLogMood(log, mood);
@@ -269,6 +270,70 @@ formQuick.onsubmit = e => {
   render();
   if (dlgDetail.open) openDetail(it.id);
 };
+
+/* ================= Gatilhos das recaídas ================= */
+const TRIGGERS = [
+  { label: 'Estresse', emoji: '😰', tip: 'Antes de decidir, respire fundo por 1 minuto (inspire 4s, segure 4s, solte 6s). A vontade costuma passar em ondas.' },
+  { label: 'Ansiedade', emoji: '😟', tip: 'Escreva o que está te preocupando. A vontade forte dura em média 15–20 minutos: distraia-se até ela baixar.' },
+  { label: 'Tédio', emoji: '🥱', tip: 'Deixe uma alternativa pronta para esses momentos: caminhar, ligar para alguém, um jogo rápido, arrumar algo.' },
+  { label: 'Tristeza', emoji: '😔', tip: 'Fale com alguém de confiança ou escreva uma reflexão no Diário. Cuidar da emoção tira a força do impulso.' },
+  { label: 'Raiva', emoji: '😤', tip: 'Saia do ambiente por 10 minutos e só depois decida o que fazer.' },
+  { label: 'Cansaço', emoji: '😴', tip: 'Cansado, a força de vontade cai. Dormir mais cedo ajuda mais do que parece.' },
+  { label: 'Social / festa', emoji: '🍻', tip: 'Combine um limite antes de sair e tenha uma alternativa em mãos. Avise um amigo do seu objetivo.' },
+  { label: 'Sozinho', emoji: '🏠', tip: 'Planeje algo para os horários em que costuma ficar sozinho: uma atividade, uma ligação, sair de casa.' },
+  { label: 'Celular / redes', emoji: '📱', tip: 'Deixe o celular fora do quarto e use limite de tempo nos apps que puxam o impulso.' },
+  { label: 'Comemoração', emoji: '🎉', tip: 'Escolha outra forma de comemorar. Suas Metas têm recompensas que valem mais.' },
+];
+const trigInfo = label => TRIGGERS.find(t => t.label === label) || { label, emoji: '⚡', tip: '' };
+/** Gatilhos ficam no início da nota, como [Estresse][Tédio] texto livre. */
+function parseNote(note = '') {
+  const m = note.match(/^((?:\[[^\]\[]+\])+)\s*/);
+  return { triggers: m ? [...m[1].matchAll(/\[([^\]\[]+)\]/g)].map(x => x[1]) : [], text: m ? note.slice(m[0].length) : note };
+}
+const buildNote = (triggers, text) => (triggers.map(t => `[${t}]`).join('') + (triggers.length && text ? ' ' : '') + (text || '')).trim();
+const logTriggers = l => parseNote(l.note).triggers;
+
+function renderTrigChips(el, selected = []) {
+  el.innerHTML = TRIGGERS.map(t => `<button type="button" class="preset ${selected.includes(t.label) ? 'on' : ''}" data-trig="${esc(t.label)}">${t.emoji} ${esc(t.label)}</button>`).join('');
+  $$('[data-trig]', el).forEach(b => b.onclick = () => { b.classList.toggle('on'); el.dispatchEvent(new Event('change')); });
+}
+const chosenTriggers = el => $$('[data-trig].on', el).map(b => b.dataset.trig);
+function noteHtml(l) {
+  const { triggers, text } = parseNote(l.note);
+  return (triggers.length || text) ? `<br>${triggers.map(t => `<span class="trig-tag">${trigInfo(t).emoji} ${esc(t)}</span>`).join('')}${text ? `<small class="muted">${esc(text)}</small>` : ''}` : '';
+}
+
+const PERIODS_DAY = [[0, 6, 'de madrugada'], [6, 12, 'de manhã'], [12, 18, 'à tarde'], [18, 24, 'à noite']];
+const WEEKDAY_PLURAL = ['domingos', 'segundas', 'terças', 'quartas', 'quintas', 'sextas', 'sábados'];
+
+/** Contagem de gatilhos, horário e dia da semana das recaídas. */
+function triggerStats(logs) {
+  const count = new Map();
+  for (const l of logs) for (const t of logTriggers(l)) count.set(t, (count.get(t) || 0) + 1);
+  const tagged = logs.filter(l => logTriggers(l).length).length;
+  const per = PERIODS_DAY.map(([a, b, name]) => ({ name, n: logs.filter(l => { const h = new Date(l.ts).getHours(); return h >= a && h < b; }).length }));
+  const wd = WEEKDAY_PLURAL.map((name, i) => ({ name, n: logs.filter(l => new Date(l.ts).getDay() === i).length }));
+  return { top: [...count].sort((a, b) => b[1] - a[1]), tagged, total: logs.length, per, wd };
+}
+function whenText(st) {
+  if (st.total < 3) return '';
+  const p = [...st.per].sort((a, b) => b.n - a.n)[0];
+  const days = [...st.wd].sort((a, b) => b.n - a.n).filter((d, i, a) => d.n > 0 && d.n >= a[0].n * 0.8 && d.n > st.total / 7).slice(0, 2);
+  return `🕒 Acontece mais <b>${p.name}</b> (${Math.round(p.n / st.total * 100)}%)` + (days.length ? ` e ${days.map(d => `${/^(domingos|sábados)$/.test(d.name) ? 'aos' : 'às'} <b>${d.name}</b>`).join(' e ')}` : '') + '.';
+}
+function triggersHtml(logs, withTips = true) {
+  const st = triggerStats(logs);
+  if (!st.total) return '<p class="muted">Ainda sem registros.</p>';
+  const max = st.top.length ? st.top[0][1] : 1;
+  const rows = st.top.slice(0, 5).map(([t, n], i) => `
+    <div class="trig-row"><span>${trigInfo(t).emoji} ${esc(t)}</span><b>${n}×</b>
+      <div class="meter"><i style="width:${n / max * 100}%"></i></div></div>
+    ${withTips && i < 2 && trigInfo(t).tip ? `<p class="trig-tip">💡 ${esc(trigInfo(t).tip)}</p>` : ''}`).join('');
+  const when = whenText(st);
+  return (st.top.length ? rows : '<p class="muted">Ao registrar, marque o que levou a isso. Com alguns registros, o app mostra seus principais gatilhos e dicas para cada um.</p>') +
+    (when ? `<p class="trig-when">${when}</p>` : '') +
+    (st.top.length && st.tagged < st.total ? `<p class="muted small">${st.tagged} de ${st.total} registros com gatilho marcado.</p>` : '');
+}
 
 /* ================= Humor ================= */
 const checkins = () => state.moods.filter(m => !m.itemId);
@@ -321,13 +386,26 @@ let moodLog = null;
 function askMood(log) {
   moodLog = log;
   const it = item(log.itemId);
-  $('#mood-sub').textContent = `${it.emoji} ${it.name} registrado. Com o tempo, o app mostra como isso mexe com o seu humor.`;
+  $('#mood-title').textContent = `${it.emoji} ${it.name} registrado`;
   $$('#mood-pick [data-mood]').forEach(b => b.classList.remove('on'));
+  renderTrigChips($('#mood-triggers'), logTriggers(log));
+  $('#mood-close').textContent = 'Pular';
   dlgMood.showModal();
 }
+$('#mood-triggers').addEventListener('change', () => { $('#mood-close').textContent = chosenTriggers($('#mood-triggers')).length ? 'Salvar' : 'Pular'; });
+/** Grava os gatilhos marcados no registro (ao escolher o humor ou ao fechar). */
+function saveMoodTriggers() {
+  if (!moodLog || !state.logs.includes(moodLog)) return false;
+  const note = buildNote(chosenTriggers($('#mood-triggers')), parseNote(moodLog.note).text);
+  if (note === (moodLog.note || '')) return false;
+  moodLog.note = note; return true;
+}
 $$('#mood-pick [data-mood]').forEach(b => b.onclick = () => {
-  if (moodLog && state.logs.includes(moodLog)) { addLogMood(moodLog, +b.dataset.mood); save(); render(); if (dlgDetail.open) openDetail(moodLog.itemId); }
+  if (moodLog && state.logs.includes(moodLog)) { saveMoodTriggers(); addLogMood(moodLog, +b.dataset.mood); save(); render(); if (dlgDetail.open) openDetail(moodLog.itemId); }
   dlgMood.close();
+});
+dlgMood.addEventListener('close', () => {
+  if (saveMoodTriggers()) { save(); render(); if (dlgDetail.open) openDetail(moodLog.itemId); }
 });
 
 /**
@@ -588,6 +666,8 @@ function openLog(id) {
   formLog.cost.placeholder = !imp && it.cost ? `${it.cost.toFixed(2)} por ${it.unit}` : '0,00';
   formLog.ts.value = toLocalInput(Date.now());
   formLog.note.value = '';
+  $('#log-trig-box').hidden = !imp;
+  renderTrigChips($('#log-triggers'));
   dlgLog.showModal();
 }
 formLog.onsubmit = e => {
@@ -597,7 +677,7 @@ formLog.onsubmit = e => {
     id: uid(), itemId: loggingId, ts,
     qty: parseFloat(formLog.qty.value) || 0,
     cost: formLog.cost.value === '' ? null : parseFloat(formLog.cost.value),
-    note: formLog.note.value.trim(),
+    note: buildNote(impactOf(item(loggingId)) ? chosenTriggers($('#log-triggers')) : [], formLog.note.value.trim()),
   });
   save();
   toast('Registrado');
@@ -653,7 +733,7 @@ function openDetail(id) {
       </div>
       <div>${logs.length ? logs.map(l => `
         <div class="log-row">
-          <span>${fmtDate(l.ts)} · ${impactOf(it) === 'dinheiro' ? `<b>${brl(l.cost || 0)}</b>` : impactOf(it) === 'tempo' ? `<b>${fmtMin(l.qty)}</b>` : impactOf(it) ? '<b>1 vez</b>' : `<b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}`}${(m => (m ? ` · ${MOODS[m.mood]}` : ''))(state.moods.find(m => m.logId === l.id))}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}</span>
+          <span>${fmtDate(l.ts)} · ${impactOf(it) === 'dinheiro' ? `<b>${brl(l.cost || 0)}</b>` : impactOf(it) === 'tempo' ? `<b>${fmtMin(l.qty)}</b>` : impactOf(it) ? '<b>1 vez</b>' : `<b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}`}${(m => (m ? ` · ${MOODS[m.mood]}` : ''))(state.moods.find(m => m.logId === l.id))}${noteHtml(l)}</span>
           <button class="btn" data-del-log="${l.id}" aria-label="Apagar registro">🗑️</button>
         </div>`).join('') : '<p class="muted">Nenhum registro ainda.</p>'}
       </div>
@@ -900,6 +980,7 @@ function badDetailHtml(it) {
     <div class="kpis three">${stats.map(([l, v]) => `<div class="stat"><b>${v}</b><small>${l}</small></div>`).join('')}</div>
     <div class="panel impact"><h3>📈 Previsão</h3>${forecast}</div>
     <div class="panel"><h3>😊 Humor</h3>${moodImpactHtml(it)}</div>
+    <div class="panel"><h3>⚡ Gatilhos</h3>${triggersHtml(logsOf(it.id))}</div>
     ${reductionHtml(it)}`;
 }
 
@@ -942,6 +1023,7 @@ function renderForecast() {
         <span><b>${vezes(c)}</b> no mês${logsOf(i.id).length ? ` · ${s} dia${s === 1 ? '' : 's'} sem` : ''}</span></div>`; }).join('')}
     </div>` : ''}
     ${bad.length ? moodPanelHtml() : ''}
+    ${bad.length ? `<div class="panel"><h2>⚡ Gatilhos das recaídas</h2>${triggersHtml(state.logs.filter(l => bad.some(i => i.id === l.itemId)))}</div>` : ''}
     <div class="panel">
       <h2>🧮 Simulador</h2>
       <p class="muted">Quanto eu gastaria se fosse <b>X</b> toda semana?</p>

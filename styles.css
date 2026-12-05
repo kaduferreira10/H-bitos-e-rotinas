@@ -373,3 +373,16 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
 .routine-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--muted); }
 .routine .presets { margin-top: 8px; }
 .routine-foot .linkish { white-space: nowrap; flex: none; }
+
+/* Gatilhos */
+.trig-title { margin: 10px 0 4px; font-weight: 600; font-size: 14px; }
+.trig-title small { color: var(--muted); font-weight: 400; }
+.trig-chips { margin: 0 0 6px; }
+.trig-chips .preset { font-size: 13px; padding: 7px 11px; }
+.trig-chips .preset.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.trig-tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; margin: 2px 4px 0 0;
+  background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--text); }
+.trig-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; margin: 8px 0; }
+.trig-row .meter { grid-column: 1 / -1; margin: 0; }
+.trig-tip { font-size: 13px; color: var(--muted); margin: 2px 0 10px; }
+.trig-when { margin: 10px 0 0; font-size: 14px; }

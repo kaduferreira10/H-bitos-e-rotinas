@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=19">
-  <script src="theme.js?v=19"></script>
+  <link rel="stylesheet" href="styles.css?v=20">
+  <script src="theme.js?v=20"></script>
 </head>
 <body>
   <header class="topbar">
@@ -130,7 +130,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.15</p>
+      <p class="muted center">Hábitos e Rotinas · v0.16</p>
     </section>
   </main>
 
@@ -223,7 +223,8 @@
         <legend>Como você se sente? (opcional)</legend>
         <label><input type="radio" name="mood" value="1"><span>😞</span></label><label><input type="radio" name="mood" value="2"><span>😕</span></label><label><input type="radio" name="mood" value="3"><span>😐</span></label><label><input type="radio" name="mood" value="4"><span>🙂</span></label><label><input type="radio" name="mood" value="5"><span>😄</span></label>
       </fieldset>
-      <label>Gatilho / contexto (opcional)<input name="note" placeholder="Ex.: estresse, festa, tédio…"></label>
+      <div class="trig-box"><p class="trig-title">⚡ O que levou a isso? <small>(opcional)</small></p><div class="presets left trig-chips" id="quick-triggers"></div></div>
+      <label>Nota (opcional)<input name="note" placeholder="Algo a mais sobre o momento…"></label>
       <div class="actions">
         <span class="grow"></span>
         <button value="cancel" formnovalidate class="btn">Cancelar</button>
@@ -235,8 +236,10 @@
   <!-- Modal: humor depois de um registro -->
   <dialog id="dlg-mood">
     <form method="dialog" id="form-mood">
-      <h2>Como você se sente agora?</h2>
-      <p class="muted" id="mood-sub"></p>
+      <h2 id="mood-title">Registrado</h2>
+      <p class="trig-title">⚡ O que levou a isso? <small>(opcional)</small></p>
+      <div class="presets left trig-chips" id="mood-triggers"></div>
+      <p class="trig-title">Como você se sente agora?</p>
       <div class="mood-pick" id="mood-pick">
         <button type="button" data-mood="1">😞<small>Mal</small></button>
         <button type="button" data-mood="2">😕<small>Ruim</small></button>
@@ -246,7 +249,7 @@
       </div>
       <div class="actions">
         <span class="grow"></span>
-        <button value="cancel" formnovalidate class="btn">Pular</button>
+        <button value="cancel" formnovalidate class="btn" id="mood-close">Pular</button>
       </div>
     </form>
   </dialog>
@@ -260,8 +263,9 @@
         <label class="grow" id="log-cost-label">Valor gasto (R$)<input name="cost" type="number" min="0" step="0.01" inputmode="decimal"></label>
       </div>
       <label>Quando<input name="ts" type="datetime-local"></label>
-      <label>Gatilho / contexto (opcional)
-        <input name="note" placeholder="Ex.: estresse, festa, tédio…">
+      <div class="trig-box" id="log-trig-box"><p class="trig-title">⚡ O que levou a isso? <small>(opcional)</small></p><div class="presets left trig-chips" id="log-triggers"></div></div>
+      <label>Nota (opcional)
+        <input name="note" placeholder="Algo a mais sobre o momento…">
       </label>
       <div class="actions">
         <span class="grow"></span>
@@ -348,6 +352,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=19"></script>
+  <script type="module" src="app.js?v=20"></script>
 </body>
 </html>
