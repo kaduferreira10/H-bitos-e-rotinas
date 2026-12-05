@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=8';
+import * as sync from './sync.js?v=9';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -52,7 +52,14 @@ const isBad = it => KINDS[it.kind]?.bad;
 function sumSince(id, since) {
   let qty = 0, cost = 0;
   for (const l of state.logs) if (l.itemId === id && l.ts >= since) { qty += l.qty; cost += logCost(l); }
-  return { qty, cost };
+  return { qty, cost, minutes: qty * (item(id)?.minutes || 0) };
+}
+/** 45 → "45 min", 130 → "2h10", 6000 → "100 h" */
+function fmtMin(m) {
+  m = Math.round(m || 0);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return h >= 24 ? `${num(m / 60)} h` : `${h}h${r ? String(r).padStart(2, '0') : ''}`;
 }
 
 /** Vícios: dias desde o último registro. Hábitos: dias seguidos com registro. */
@@ -136,7 +143,6 @@ function renderCards() {
   $('#cards-empty').hidden = state.items.length > 0;
   $('#cards').innerHTML = list.map(it => {
     const t = sumSince(it.id, today), m = sumSince(it.id, monthAgo), s = streak(it);
-    const over = it.limit != null && t.qty > it.limit;
     const streakTxt = isBad(it)
       ? `<span class="${s > 0 ? 'good' : ''}">🧘 ${s} dia${s === 1 ? '' : 's'} sem</span>`
       : `<span class="${s > 0 ? 'good' : ''}">🔥 ${s} dia${s === 1 ? '' : 's'} seguidos</span>`;
@@ -151,8 +157,9 @@ function renderCards() {
       </div>
       <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">+1</button>
       <div class="card-meta">
-        <span class="${over ? 'over' : ''}">Hoje: <b>${num(t.qty)}</b>${it.limit != null ? ` / ${it.limit}` : ''} ${esc(it.unit)}</span>
+        <span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>
         ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
+        ${m.minutes ? `<span>⏱️ 30d: <b>${fmtMin(m.minutes)}</b></span>` : ''}
         ${streakTxt}
         ${state.goals.filter(g => g.itemId === it.id && !g.claimedAt).map(g => `<span class="goal-chip">🎯 ${esc(g.rewardEmoji || '🎁')} ${Math.floor(goalProgress(g).pct)}%</span>`).join('')}
       </div>
@@ -189,14 +196,29 @@ const dlgItem = $('#dlg-item'), formItem = $('#form-item');
 let editingId = null;
 formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
 formItem.health.oninput = () => $('#health-out').value = formItem.health.value;
+function updateCostAsks() {
+  const f = formItem;
+  $('#ask-money').hidden = !f.usesMoney.checked;
+  $('#ask-time').hidden = !f.usesTime.checked;
+  $('#ask-energy').hidden = !f.usesEnergy.checked;
+  $$('#form-item .unit-name').forEach(b => b.textContent = f.unit.value.trim() || 'vez');
+}
+for (const n of ['usesMoney', 'usesTime', 'usesEnergy']) formItem[n].onchange = updateCostAsks;
+formItem.unit.oninput = updateCostAsks;
 
 function openItem(id) {
   editingId = id || null;
-  const it = id ? item(id) : { emoji: '🍺', name: '', kind: 'vicio', level: 3, goal: 'reduzir', unit: 'vez', cost: 0, limit: null, health: 0, why: '' };
+  const it = id ? item(id) : { emoji: '🍺', name: '', kind: 'vicio', level: 3, goal: 'reduzir', unit: 'vez', cost: 0, minutes: 0, health: 0, why: '' };
   $('#dlg-item-title').textContent = id ? 'Editar card' : 'Novo card';
-  for (const k of ['emoji', 'name', 'kind', 'level', 'goal', 'unit', 'cost', 'health', 'why']) formItem[k].value = it[k] ?? '';
-  formItem.limit.value = it.limit ?? '';
-  $('#level-out').value = it.level; $('#health-out').value = it.health;
+  for (const k of ['emoji', 'name', 'kind', 'level', 'goal', 'unit', 'why']) formItem[k].value = it[k] ?? '';
+  formItem.usesMoney.checked = it.cost > 0;
+  formItem.usesTime.checked = it.minutes > 0;
+  formItem.usesEnergy.checked = it.health > 0;
+  formItem.cost.value = it.cost > 0 ? it.cost : '';
+  formItem.minutes.value = it.minutes > 0 ? it.minutes : '';
+  formItem.health.value = it.health > 0 ? it.health : 3;
+  $('#level-out').value = it.level; $('#health-out').value = formItem.health.value;
+  updateCostAsks();
   $('#btn-delete-item').hidden = !id;
   dlgItem.showModal();
 }
@@ -208,8 +230,10 @@ formItem.onsubmit = e => {
   const data = {
     emoji: f.emoji.value.trim(), name: f.name.value.trim(), kind: f.kind.value,
     level: +f.level.value, goal: f.goal.value, unit: f.unit.value.trim() || 'vez',
-    cost: parseFloat(f.cost.value) || 0, limit: f.limit.value === '' ? null : +f.limit.value,
-    health: +f.health.value, why: f.why.value.trim(),
+    cost: f.usesMoney.checked ? (parseFloat(f.cost.value) || 0) : 0,
+    minutes: f.usesTime.checked ? (parseFloat(f.minutes.value) || 0) : 0,
+    health: f.usesEnergy.checked ? +f.health.value : 0,
+    limit: null, why: f.why.value.trim(),
   };
   if (editingId) Object.assign(item(editingId), data);
   else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
@@ -275,7 +299,7 @@ function openDetail(id) {
   const max = Math.max(1, ...bars);
 
   const logs = logsOf(id).sort((a, b) => b.ts - a.ts).slice(0, 30);
-  const healthTxt = it.health ? `Dano à saúde ${'❤️'.repeat(it.health)}${'🤍'.repeat(5 - it.health)}` : '';
+  const healthTxt = it.health ? `Energia/saúde 🔋 ${it.health}/5` : '';
 
   $('#detail-body').innerHTML = `
     <div style="--k: var(--${it.kind})">
@@ -288,6 +312,9 @@ function openDetail(id) {
         ${it.cost || all.cost ? `
         <div class="stat"><b>${brl(m.cost)}</b><small>gasto em 30 dias</small></div>
         <div class="stat"><b>${brl(perYear)}</b><small>projeção em 1 ano</small></div>` : ''}
+        ${it.minutes ? `
+        <div class="stat"><b>${fmtMin(m.minutes)}</b><small>de tempo em 30 dias</small></div>
+        <div class="stat"><b>${fmtMin(days >= 7 ? all.minutes / days * 365 : m.minutes / 30 * 365)}</b><small>projeção em 1 ano</small></div>` : ''}
       </div>
       <h3>Últimos 14 dias</h3>
       <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
@@ -371,7 +398,8 @@ function renderStats() {
   const rows = state.items.map(it => ({ it, ...sumSince(it.id, since) }));
   const totalCost = rows.reduce((s, r) => s + r.cost, 0);
   const badCost = rows.filter(r => isBad(r.it)).reduce((s, r) => s + r.cost, 0);
-  // "pontos de dano": quantidade × dano à saúde × nível
+  const badMin = rows.filter(r => isBad(r.it)).reduce((s, r) => s + r.minutes, 0);
+  // "pontos de desgaste": quantidade × energia/saúde × nível
   const harm = rows.filter(r => isBad(r.it)).map(r => ({ ...r, score: r.qty * (r.it.health || 0) * r.it.level / 5 }));
   const harmTotal = harm.reduce((s, r) => s + r.score, 0);
   const goodDone = rows.filter(r => !isBad(r.it)).reduce((s, r) => s + r.qty, 0);
@@ -395,10 +423,17 @@ function renderStats() {
       ${totalCost !== badCost ? `<br>Total geral (inclui hábitos bons): ${brl(totalCost)}.` : ''}</p>
       ${bar(rows, 'cost', brl)}
     </div>
+    ${badMin || rows.some(r => r.it.minutes) ? `
     <div class="panel">
-      <h2>❤️ Saúde</h2>
-      <div class="big-number">${num(harmTotal)} <small class="muted">pontos de dano</small></div>
-      <p class="muted">Quantidade × dano à saúde × nível do vício. Quanto menor, melhor.</p>
+      <h2>⏱️ Tempo</h2>
+      <div class="big-number">${fmtMin(badMin)}</div>
+      <p class="muted">gastos com vícios e hábitos ruins em ${period} dias — ritmo de <b>${fmtMin(badMin / period * 365)}</b> por ano.</p>
+      ${bar(rows.filter(r => isBad(r.it)), 'minutes', fmtMin)}
+    </div>` : ''}
+    <div class="panel">
+      <h2>🔋 Energia e saúde</h2>
+      <div class="big-number">${num(harmTotal)} <small class="muted">pontos de desgaste</small></div>
+      <p class="muted">Quantidade × quanto drena sua energia × nível do vício. Quanto menor, melhor.</p>
       ${bar(harm, 'score', num)}
     </div>
     <div class="panel">

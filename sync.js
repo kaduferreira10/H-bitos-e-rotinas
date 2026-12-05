@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=8';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=9';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -13,9 +13,9 @@ const TABLES = {
   items: {
     name: 'hab_cards',
     toRow: i => ({ id: i.id, emoji: i.emoji, name: i.name, kind: i.kind, level: i.level, goal: i.goal, unit: i.unit,
-      cost: i.cost, daily_limit: i.limit, health: i.health, why: i.why, created_at: new Date(i.createdAt).toISOString() }),
+      cost: i.cost, minutes: i.minutes || 0, daily_limit: i.limit ?? null, health: i.health, why: i.why, created_at: new Date(i.createdAt).toISOString() }),
     fromRow: r => ({ id: r.id, emoji: r.emoji || '', name: r.name, kind: r.kind, level: r.level, goal: r.goal, unit: r.unit,
-      cost: +r.cost || 0, limit: r.daily_limit == null ? null : +r.daily_limit, health: r.health, why: r.why || '',
+      cost: +r.cost || 0, minutes: +r.minutes || 0, limit: r.daily_limit == null ? null : +r.daily_limit, health: r.health, why: r.why || '',
       createdAt: Date.parse(r.created_at) }),
   },
   logs: {
@@ -40,6 +40,8 @@ const TABLES = {
 function iso(t) { return t == null ? null : new Date(t).toISOString(); }
 function ms(t) { return t == null ? null : Date.parse(t); }
 const missingTables = new Set();
+const MIN_PENDING = 'habitos-rotinas:minutes-pending'; // tempo ainda não enviado
+let noMinutesColumn = false; // coluna nova: até o SQL ser rodado, o tempo fica só no aparelho
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
 const UPSERT_ORDER = ['items', 'logs', 'reflections', 'goals'];
@@ -59,7 +61,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=8');
+    const { createClient } = await import('./vendor/neon.js?v=9');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -177,8 +179,19 @@ async function push() {
       handle(key, error);
     }
     for (const key of UPSERT_ORDER) if (ups[key].length && !skipped.has(key)) {
-      const { error } = await c.from(TABLES[key].name).upsert(ups[key].map(TABLES[key].toRow));
+      let rows = ups[key].map(TABLES[key].toRow);
+      if (key === 'items' && noMinutesColumn) rows = rows.map(({ minutes, ...r }) => r);
+      let { error } = await c.from(TABLES[key].name).upsert(rows);
+      if (error && key === 'items' && /minutes/.test(error.message || '')) {
+        noMinutesColumn = true;
+        rows = rows.map(({ minutes, ...r }) => r);
+        ({ error } = await c.from(TABLES[key].name).upsert(rows));
+      }
       handle(key, error);
+      if (key === 'items' && !error) {
+        if (noMinutesColumn) localStorage.setItem(MIN_PENDING, '1');
+        else localStorage.removeItem(MIN_PENDING);
+      }
     }
     for (const key of skipped) cur[key] = snap[key] || []; // tenta de novo depois
     writeSnap(cur);
@@ -205,11 +218,17 @@ export async function pull() {
     const c = await getClient();
     const remote = empty();
     const missing = new Set();
+    let minuteFix = null;
     for (const key of UPSERT_ORDER) {
       const { data, error } = await c.from(TABLES[key].name).select('*');
       if (error && TABLES[key].optional && isMissing(error)) { missing.add(key); continue; }
       if (error) throw error;
       remote[key] = data.map(TABLES[key].fromRow);
+      if (key === 'items' && data.length && (!('minutes' in data[0]) || localStorage.getItem(MIN_PENDING))) {
+        // banco sem a coluna de minutos (ou recém-criada): mantém o tempo guardado no aparelho
+        noMinutesColumn = !('minutes' in data[0]);
+        minuteFix = new Map((app.getState().items || []).map(i => [i.id, i.minutes || 0]));
+      }
     }
     const prevSnap = readSnap();
     let next = remote;
@@ -226,6 +245,10 @@ export async function pull() {
         const ids = new Set(remote[key].map(x => x.id));
         next[key] = [...remote[key], ...(local[key] || []).filter(x => !ids.has(x.id))];
       }
+    }
+    if (minuteFix) {
+      // o snapshot guarda o que está no banco; o aparelho mantém os minutos, que serão enviados
+      next = { ...next, items: next.items.map(it => !it.minutes && minuteFix.get(it.id) ? { ...it, minutes: minuteFix.get(it.id) } : it) };
     }
     writeSnap(remote);
     app.setState(next);

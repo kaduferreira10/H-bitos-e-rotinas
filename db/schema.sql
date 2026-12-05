@@ -73,3 +73,6 @@ alter table public.hab_metas enable row level security;
 drop policy if exists dono on public.hab_metas;
 create policy dono on public.hab_metas for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
 grant select, insert, update, delete on public.hab_metas to authenticated;
+
+-- v0.5: tempo gasto por vez (minutos)
+alter table public.hab_cards add column if not exists minutes numeric not null default 0;

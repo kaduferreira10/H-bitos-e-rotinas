@@ -235,3 +235,11 @@ textarea { resize: vertical; }
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
 .confetti i { position: absolute; top: -12px; width: 9px; height: 14px; border-radius: 2px; animation: fall 2.6s ease-in forwards; }
 @keyframes fall { to { transform: translateY(105vh) rotate(720deg); opacity: .8; } }
+
+/* O que isso te custa? */
+.cost-types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border: none; padding: 0; margin: 0; }
+.cost-types legend { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.cost-types input { display: none; }
+.cost-types span { display: block; text-align: center; padding: 10px 4px; border-radius: 12px; background: var(--surface); border: 2px solid var(--surface-2); color: var(--text); font-size: 13px; line-height: 1.6; cursor: pointer; }
+.cost-types input:checked + span { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 15%, var(--surface)); }
+.range-labels { display: flex; justify-content: space-between; }
