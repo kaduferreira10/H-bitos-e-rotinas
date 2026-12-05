@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=13';
+import * as sync from './sync.js?v=14';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -46,7 +46,18 @@ function fmtDate(t) {
 }
 const item = id => state.items.find(i => i.id === id);
 const logsOf = id => state.logs.filter(l => l.itemId === id);
-/** Valor mostrado em cada registro: hábitos bons custam por vez; vícios só mostram valor se informado no registro. */
+/** O que um vício mais tira da pessoa: dinheiro, tempo, saúde ou energia. */
+const IMPACTS = {
+  dinheiro: { icon: '💰', label: 'Dinheiro', hint: 'Ao registrar, o app pergunta quanto você gastou.' },
+  tempo:    { icon: '⏱️', label: 'Tempo', hint: 'Ao registrar, o app pergunta quanto tempo durou.' },
+  saude:    { icon: '❤️', label: 'Saúde', hint: 'Registro com um toque. O app mostra quantas vezes e seus dias sem.' },
+  energia:  { icon: '🔋', label: 'Energia', hint: 'Registro com um toque. O app mostra quantas vezes e seus dias sem.' },
+};
+const impactOf = it => (it && KINDS[it.kind]?.bad
+  ? (IMPACTS[it.impact] ? it.impact : it.cost > 0 ? 'dinheiro' : it.minutes > 0 ? 'tempo' : 'saude')
+  : null);
+
+/** Valor mostrado em cada registro. */
 const logCost = l => {
   const it = item(l.itemId);
   if (l.cost != null) return l.cost;
@@ -55,32 +66,26 @@ const logCost = l => {
 
 /**
  * Quantidade, dinheiro e tempo de um card num período.
- * Vícios e hábitos ruins: o card guarda uma estimativa POR SEMANA; cada dia com registro vale
- * a média de um dia (semana ÷ 7), ou a soma dos valores informados nos registros daquele dia.
+ * Vícios: dinheiro = valores informados nos registros; tempo = minutos registrados (vícios de tempo).
  * Hábitos bons e rotinas: custo e tempo são POR VEZ.
  */
 function itemSpend(id, from = 0, to = Infinity) {
   const it = item(id);
-  let qty = 0, cost = 0, minutes = 0;
-  if (!it) return { qty, cost, minutes, days: 0 };
-  const days = new Map(); // dia -> soma dos valores informados (ou null)
+  let qty = 0, cost = 0, minutes = 0, count = 0;
+  if (!it) return { qty, cost, minutes, count };
+  const imp = impactOf(it);
   for (const l of state.logs) {
     if (l.itemId !== id || l.ts < from || l.ts >= to) continue;
-    qty += l.qty;
-    if (isBad(it)) {
-      const k = dayKey(l.ts);
-      const prev = days.has(k) ? days.get(k) : null;
-      days.set(k, l.cost != null ? (prev || 0) + l.cost : prev);
+    qty += l.qty; count++;
+    if (imp) {
+      cost += l.cost || 0;
+      if (imp === 'tempo') minutes += l.qty;
     } else {
       cost += l.cost != null ? l.cost : (it.cost || 0) * l.qty;
       minutes += (it.minutes || 0) * l.qty;
     }
   }
-  if (isBad(it)) for (const explicit of days.values()) {
-    cost += explicit != null ? explicit : (it.cost || 0) / 7;
-    minutes += (it.minutes || 0) / 7;
-  }
-  return { qty, cost, minutes, days: days.size };
+  return { qty, cost, minutes, count };
 }
 const isBad = it => KINDS[it.kind]?.bad;
 
@@ -149,11 +154,17 @@ function renderCards() {
   const today = startOfDay(), monthAgo = today - 29 * DAY;
 
   // resumo do dia
-  const wk = badItems().reduce((s, i) => s + weeklyCost(i), 0), mk = badItems().reduce((s, i) => s + weeklyMin(i), 0);
+  const ms = monthStart(), bad = badItems();
+  const spentMonth = bad.reduce((s, i) => s + itemSpend(i.id, ms).cost, 0);
+  const yearFcast = bad.reduce((s, i) => s + weeklyCost(i), 0) * 52;
+  const timeItems = bad.filter(i => impactOf(i) === 'tempo');
+  const third = timeItems.length
+    ? `<b>${hoursText(timeItems.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0))}</b><small>de tempo no mês</small>`
+    : `<b>${num(bad.reduce((s, i) => s + itemSpend(i.id, ms).count, 0))}</b><small>recaídas no mês</small>`;
   $('#today-summary').innerHTML = `
-    <div class="stat"><b>${money(wk * 52)}</b><small>por ano em vícios</small></div>
-    <div class="stat"><b>${money(wk * 520)}</b><small>em 10 anos</small></div>
-    <div class="stat"><b>${hoursText(mk * 52)}</b><small>do seu tempo por ano</small></div>`;
+    <div class="stat"><b>${money(spentMonth)}</b><small>gasto no mês</small></div>
+    <div class="stat"><b>${money(yearFcast)}</b><small>previsão no ano</small></div>
+    <div class="stat">${third}</div>`;
 
   // filtros
   const opts = [['todos', 'Todos'], ...Object.entries(KINDS).map(([k, v]) => [k, v.plural])];
@@ -174,10 +185,11 @@ function renderCards() {
     const streakTxt = bad
       ? (hasLogs ? `<span class="${s > 0 ? 'good' : ''}">🧘 ${s} dia${s === 1 ? '' : 's'} sem</span>` : '')
       : `<span class="${s > 0 ? 'good' : ''}">🔥 ${s} dia${s === 1 ? '' : 's'} seguidos</span>`;
+    const imp = impactOf(it), mo = itemSpend(it.id, monthStart()), rate = bad ? weeklyRate(it) : null;
     const metaMain = bad
-      ? `${weeklyCost(it) ? `<span>💸 <b>${money(weeklyCost(it) * 52)}</b>/ano</span>` : ''}
-         ${weeklyMin(it) ? `<span>⏳ <b>${hoursText(weeklyMin(it) * 52)}</b>/ano</span>` : ''}
-         ${!weeklyCost(it) && !weeklyMin(it) ? '<span>Toque para informar o gasto semanal</span>' : ''}`
+      ? (imp === 'dinheiro' ? `<span>💸 no mês: <b>${money(mo.cost)}</b></span>${rate.cost ? `<span>📈 ~<b>${money(rate.cost * 52)}</b>/ano</span>` : ''}`
+        : imp === 'tempo' ? `<span>⏱️ no mês: <b>${hoursText(mo.minutes)}</b></span>${rate.minutes ? `<span>📈 ~<b>${hoursText(rate.minutes * 52)}</b>/ano</span>` : ''}`
+        : `<span>${IMPACTS[imp].icon} no mês: <b>${vezes(mo.count)}</b></span>`)
       : `<span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>
          ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
          ${m.minutes ? `<span>⏱️ 30d: <b>${fmtMin(m.minutes)}</b></span>` : ''}`;
@@ -190,7 +202,7 @@ function renderCards() {
           <span class="badge">${KINDS[it.kind].label}</span><span class="dots">${'●'.repeat(it.level)}${'○'.repeat(5 - it.level)}</span>
         </div>
       </div>
-      <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">+1</button>
+      <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">${{ dinheiro: '+R$', tempo: '+⏱' }[impactOf(it)] || '+1'}</button>
       <div class="card-meta">
         ${metaMain}
         ${streakTxt}
@@ -216,7 +228,8 @@ function renderCards() {
 }
 
 function quickLog(id) {
-  const it = item(id);
+  const it = item(id), imp = impactOf(it);
+  if (imp === 'dinheiro' || imp === 'tempo') return openQuick(id);
   const log = { id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' };
   state.logs.push(log); save();
   if (navigator.vibrate) navigator.vibrate(15);
@@ -224,16 +237,46 @@ function quickLog(id) {
   render(); // depois do aviso, para a comemoração de meta aparecer por cima
 }
 
+/* ---------- Registro rápido: quanto gastou / quanto tempo ---------- */
+const dlgQuick = $('#dlg-quick'), formQuick = $('#form-quick');
+let quickId = null;
+function openQuick(id) {
+  quickId = id;
+  const it = item(id), money_ = impactOf(it) === 'dinheiro';
+  $('#quick-title').textContent = `${it.emoji} ${money_ ? 'Quanto você gastou?' : 'Quanto tempo foi?'}`;
+  $('#quick-label').firstChild.textContent = money_ ? 'Valor (R$)' : 'Tempo (minutos)';
+  formQuick.value.step = money_ ? '0.01' : '1';
+  formQuick.value.value = ''; formQuick.note.value = '';
+  const recent = [...new Set(logsOf(id).sort((a, b) => b.ts - a.ts).map(l => money_ ? l.cost : l.qty).filter(v => v > 0))].slice(0, 3);
+  const chips = money_ ? recent : [...new Set([15, 30, 60, 120, 180, ...recent])].sort((a, b) => a - b).slice(0, 6);
+  $('#quick-chips').innerHTML = chips.map(v => `<button type="button" class="preset quick-chip" data-v="${v}">${money_ ? brl(v) : fmtMin(v)}</button>`).join('');
+  $$('#quick-chips [data-v]').forEach(b => b.onclick = () => { formQuick.value.value = b.dataset.v; formQuick.requestSubmit($('#form-quick button[value=save]')); });
+  dlgQuick.showModal();
+  setTimeout(() => formQuick.value.focus(), 50);
+}
+formQuick.onsubmit = e => {
+  if (e.submitter?.value !== 'save') return;
+  const it = item(quickId), v = parseFloat(formQuick.value.value) || 0, money_ = impactOf(it) === 'dinheiro';
+  const log = { id: uid(), itemId: quickId, ts: Date.now(), qty: money_ ? 1 : v, cost: money_ ? v : null, note: formQuick.note.value.trim() };
+  state.logs.push(log); save();
+  if (navigator.vibrate) navigator.vibrate(15);
+  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado`, () => { state.logs = state.logs.filter(l => l !== log); save(); render(); if (dlgDetail.open) openDetail(it.id); });
+  render();
+  if (dlgDetail.open) openDetail(it.id);
+};
+
 /* ---------- Criar / editar card ---------- */
 const PRESETS = [
-  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', unit: 'dose', cost: 150, minutes: 360, health: 4 },
-  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', unit: 'cigarro', cost: 70, minutes: 420, health: 5 },
-  { emoji: '🎰', name: 'Apostas', kind: 'vicio', unit: 'aposta', cost: 200, minutes: 300, health: 3 },
-  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', unit: 'vez', cost: 0, minutes: 1260, health: 2 },
-  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', unit: 'partida', cost: 0, minutes: 600, health: 2 },
-  { emoji: '🍔', name: 'Fast food', kind: 'habito_ruim', unit: 'refeição', cost: 120, minutes: 0, health: 3 },
-  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', unit: 'vez', cost: 40, minutes: 0, health: 2 },
-  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', unit: 'compra', cost: 150, minutes: 0, health: 1 },
+  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', impact: 'dinheiro', unit: 'vez', cost: 150, minutes: 0, health: 4 },
+  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', impact: 'dinheiro', unit: 'vez', cost: 70, minutes: 0, health: 5 },
+  { emoji: '🎰', name: 'Apostas', kind: 'vicio', impact: 'dinheiro', unit: 'vez', cost: 200, minutes: 0, health: 3 },
+  { emoji: '🔞', name: 'Pornografia', kind: 'vicio', impact: 'saude', unit: 'vez', cost: 0, minutes: 0, health: 4 },
+  { emoji: '🌀', name: 'Masturbação', kind: 'habito_ruim', impact: 'energia', unit: 'vez', cost: 0, minutes: 0, health: 3 },
+  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', impact: 'tempo', unit: 'min', cost: 0, minutes: 1260, health: 2 },
+  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', impact: 'tempo', unit: 'min', cost: 0, minutes: 600, health: 2 },
+  { emoji: '🍔', name: 'Fast food', kind: 'habito_ruim', impact: 'dinheiro', unit: 'vez', cost: 120, minutes: 0, health: 3 },
+  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', impact: 'saude', unit: 'vez', cost: 0, minutes: 0, health: 2 },
+  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', impact: 'dinheiro', unit: 'vez', cost: 150, minutes: 0, health: 1 },
   { emoji: '🏃', name: 'Exercício', kind: 'habito', unit: 'treino', cost: 0, minutes: 45, health: 0 },
   { emoji: '📚', name: 'Leitura', kind: 'habito', unit: 'sessão', cost: 0, minutes: 20, health: 0 },
   { emoji: '🥗', name: 'Comer bem', kind: 'habito', unit: 'refeição', cost: 0, minutes: 0, health: 0 },
@@ -250,17 +293,21 @@ let editingId = null;
 formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
 
 function updateItemForm() {
-  const bad = KINDS[formItem.kind.value].bad;
+  const f = formItem, bad = KINDS[f.kind.value].bad, imp = f.impact.value;
   $('#harm-box').hidden = !bad;
-  const wasBad = formItem.dataset.bad === '1';
-  if (wasBad !== bad && formItem.minutes.value) formItem.minutes.value = bad ? Math.round(formItem.minutes.value / 60 * 2) / 2 : Math.round(formItem.minutes.value * 60);
-  formItem.dataset.bad = bad ? '1' : '0';
-  $('#cost-label').firstChild.textContent = bad ? 'Gasto por semana (R$)' : 'Custa por vez (R$)';
-  $('#minutes-label').firstChild.textContent = bad ? 'Horas por semana' : 'Tempo por vez (min)';
-  formItem.minutes.step = bad ? '0.5' : '1';
-  $('#per-day-hint').hidden = !bad;
+  $('#impact-box').hidden = !bad;
+  $('#impact-hint').hidden = !bad;
+  $('#impact-hint').textContent = bad ? IMPACTS[imp].hint : '';
+  // vícios: estimativa semanal só para dinheiro (R$) ou tempo (horas); hábitos bons: por vez
+  $('#cost-label').hidden = bad && imp !== 'dinheiro';
+  $('#minutes-label').hidden = bad && imp !== 'tempo';
+  $('#amount-row').hidden = bad && (imp === 'saude' || imp === 'energia');
+  $('#cost-label').firstChild.textContent = bad ? 'Quanto gasta por semana? (R$, estimativa)' : 'Custa por vez (R$)';
+  $('#minutes-label').firstChild.textContent = bad ? 'Horas por semana (estimativa)' : 'Tempo por vez (min)';
+  f.minutes.step = bad ? '0.5' : '1';
   $('#why-label').firstChild.textContent = bad ? 'Por que quer mudar? ' : 'Por que isso é importante? ';
 }
+$$('#form-item [name=impact]').forEach(r => r.onchange = updateItemForm);
 $$('#form-item [name=kind]').forEach(r => r.onchange = updateItemForm);
 
 function fillItemForm(it) {
@@ -268,7 +315,7 @@ function fillItemForm(it) {
   f.emoji.value = it.emoji || '⭐'; f.name.value = it.name || '';
   f.kind.value = it.kind; f.unit.value = it.unit || 'vez';
   f.cost.value = it.cost > 0 ? it.cost : '';
-  f.dataset.bad = KINDS[it.kind].bad ? '1' : '0';
+  f.impact.value = impactOf(it) || 'dinheiro';
   f.minutes.value = it.minutes > 0 ? (KINDS[it.kind].bad ? Math.round(it.minutes / 60 * 2) / 2 : it.minutes) : '';
   f.health.value = String(it.health > 0 ? it.health : 3);
   f.why.value = it.why || '';
@@ -278,7 +325,7 @@ function fillItemForm(it) {
 
 function openItem(id, preset) {
   editingId = id || null;
-  const it = id ? item(id) : { emoji: '⭐', name: '', kind: 'vicio', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 3, why: '', ...(preset || {}) };
+  const it = id ? item(id) : { emoji: '⭐', name: '', kind: 'vicio', impact: 'dinheiro', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 3, why: '', ...(preset || {}) };
   $('#dlg-item-title').textContent = id ? 'Editar card' : 'Novo card';
   $('#btn-save-item').textContent = id ? 'Salvar' : 'Criar';
   $('#presets-box').hidden = !!id || !!preset;
@@ -293,25 +340,28 @@ $('#fab').onclick = () => currentView === 'metas' ? openGoal() : openItem();
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-preset]'); if (!b) return;
   const p = PRESETS[+b.dataset.preset];
-  if (dlgItem.open) { fillItemForm({ level: 3, why: '', ...p }); $('#presets-box').hidden = true; }
+  if (dlgItem.open) { fillItemForm({ level: 3, why: '', impact: null, ...p }); $('#presets-box').hidden = true; }
   else openItem(null, p);
 });
 
 formItem.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
-  const f = formItem, kind = f.kind.value, bad = KINDS[kind].bad;
+  const f = formItem, kind = f.kind.value, bad = KINDS[kind].bad, imp = bad ? f.impact.value : null;
   const data = {
-    emoji: f.emoji.value.trim() || '⭐', name: f.name.value.trim(), kind,
-    level: +f.level.value, goal: bad ? 'reduzir' : 'aumentar', unit: f.unit.value.trim() || 'vez',
-    cost: parseFloat(f.cost.value) || 0,
-    minutes: (parseFloat(f.minutes.value) || 0) * (bad ? 60 : 1),
+    emoji: f.emoji.value.trim() || '⭐', name: f.name.value.trim(), kind, impact: imp,
+    level: +f.level.value, goal: imp || 'aumentar', unit: imp === 'tempo' ? 'min' : (f.unit.value.trim() || 'vez'),
+    cost: !bad || imp === 'dinheiro' ? parseFloat(f.cost.value) || 0 : 0,
+    minutes: !bad ? parseFloat(f.minutes.value) || 0 : imp === 'tempo' ? (parseFloat(f.minutes.value) || 0) * 60 : 0,
     health: bad ? +f.health.value : 0,
     limit: null, why: f.why.value.trim(),
   };
   if (editingId) Object.assign(item(editingId), data);
   else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
   save(); render();
-  if (!editingId) toast(bad ? `${data.emoji} ${data.name} criado! Toque nele para ver a previsão.` : `${data.emoji} ${data.name} criado! Toque em +1 sempre que fizer.`);
+  if (!editingId) toast(!bad ? `${data.emoji} ${data.name} criado! Toque em +1 sempre que fizer.`
+    : imp === 'dinheiro' ? `${data.emoji} ${data.name} criado! Toque em +R$ quando gastar.`
+    : imp === 'tempo' ? `${data.emoji} ${data.name} criado! Toque em +⏱ para registrar o tempo.`
+    : `${data.emoji} ${data.name} criado! Toque em +1 quando acontecer.`);
 };
 
 $('#btn-delete-item').onclick = () => {
@@ -331,9 +381,13 @@ function openLog(id) {
   loggingId = id;
   const it = item(id);
   $('#dlg-log-title').textContent = `${it.emoji} Registrar · ${it.name}`;
-  formLog.qty.value = 1;
+  const imp = impactOf(it);
+  formLog.qty.value = imp === 'tempo' ? 30 : 1;
+  $('#log-qty-label').firstChild.textContent = imp === 'tempo' ? 'Tempo (minutos)' : 'Quantidade';
+  $('#log-qty-label').hidden = imp === 'dinheiro';
+  $('#log-cost-label').hidden = imp === 'tempo' || imp === 'saude' || imp === 'energia';
   formLog.cost.value = '';
-  formLog.cost.placeholder = !it.cost ? '0,00' : isBad(it) ? `vazio = R$ ${(it.cost / 7).toFixed(2)} (média do dia)` : `${it.cost.toFixed(2)} por ${it.unit}`;
+  formLog.cost.placeholder = !imp && it.cost ? `${it.cost.toFixed(2)} por ${it.unit}` : '0,00';
   formLog.ts.value = toLocalInput(Date.now());
   formLog.note.value = '';
   dlgLog.showModal();
@@ -367,7 +421,8 @@ function openDetail(id) {
   const bars = [], labels = [];
   for (let i = 13; i >= 0; i--) {
     const d = today - i * DAY;
-    bars.push(state.logs.filter(l => l.itemId === id && l.ts >= d && l.ts < d + DAY).reduce((s, l) => s + l.qty, 0));
+    const dl = state.logs.filter(l => l.itemId === id && l.ts >= d && l.ts < d + DAY);
+    bars.push(impactOf(it) === 'dinheiro' ? dl.reduce((s, l) => s + (l.cost || 0), 0) : impactOf(it) === 'tempo' ? dl.reduce((s, l) => s + l.qty, 0) : dl.length);
     labels.push(new Date(d).getDate());
   }
   const max = Math.max(1, ...bars);
@@ -380,14 +435,8 @@ function openDetail(id) {
       <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
       <p class="muted"><span class="badge">${KINDS[it.kind].label}</span>${healthTxt ? ' · ' + healthTxt : ''}</p>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
-      ${isBad(it) ? `
-      <div class="panel impact">
-        <h3>📈 Previsão</h3>
-        <p class="muted">Gastando ${weeklyCost(it) ? money(weeklyCost(it)) : ''}${weeklyCost(it) && weeklyMin(it) ? ' e ' : ''}${weeklyMin(it) ? hoursText(weeklyMin(it)) : ''} por semana:</p>
-        ${impactHtml(weeklyCost(it), weeklyMin(it))}
-      </div>
-      ${reductionHtml(it)}` : ''}
-      <div class="kpis" ${isBad(it) && !state.logs.some(l => l.itemId === id) ? 'hidden' : ''}>
+      ${isBad(it) ? badDetailHtml(it) : ''}
+      <div class="kpis" ${isBad(it) ? 'hidden' : ''}>
         <div class="stat"><b>${num(w.qty)}</b><small>${esc(it.unit)} em 7 dias</small></div>
         <div class="stat"><b>${num(m.qty)}</b><small>${esc(it.unit)} em 30 dias</small></div>
         ${!isBad(it) && (it.cost || all.cost) ? `
@@ -397,8 +446,7 @@ function openDetail(id) {
         <div class="stat"><b>${fmtMin(m.minutes)}</b><small>de tempo em 30 dias</small></div>
         <div class="stat"><b>${fmtMin(days >= 7 ? all.minutes / days * 365 : m.minutes / 30 * 365)}</b><small>projeção em 1 ano</small></div>` : ''}
       </div>
-      <h3>${isBad(it) ? 'Registros (opcional)' : 'Últimos 14 dias'}</h3>
-      <p class="muted small" ${isBad(it) ? '' : 'hidden'}>Não precisa registrar: a previsão usa o seu gasto semanal. Se quiser, registre recaídas para ver seus dias sem.</p>
+      <h3>Últimos 14 dias</h3>
       <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
       <div class="bars-labels">${labels.map(l => `<span>${l}</span>`).join('')}</div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
@@ -407,12 +455,12 @@ function openDetail(id) {
       </div>
       <div>${logs.length ? logs.map(l => `
         <div class="log-row">
-          <span>${fmtDate(l.ts)} · <b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}</span>
+          <span>${fmtDate(l.ts)} · ${impactOf(it) === 'dinheiro' ? `<b>${brl(l.cost || 0)}</b>` : impactOf(it) === 'tempo' ? `<b>${fmtMin(l.qty)}</b>` : impactOf(it) ? '<b>1 vez</b>' : `<b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}`}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}</span>
           <button class="btn" data-del-log="${l.id}" aria-label="Apagar registro">🗑️</button>
         </div>`).join('') : '<p class="muted">Nenhum registro ainda.</p>'}
       </div>
     </div>`;
-  $('#btn-log-detail').onclick = () => openLog(id);
+  $('#btn-log-detail').onclick = () => (impactOf(it) === 'dinheiro' || impactOf(it) === 'tempo' ? openQuick(id) : quickLog(id));
   if (isBad(it)) bindReduction(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
     const log = state.logs.find(l => l.id === b.dataset.delLog);
@@ -483,7 +531,7 @@ function renderStats() {
   const badCost = rows.filter(r => isBad(r.it)).reduce((s, r) => s + r.cost, 0);
   const badMin = rows.filter(r => isBad(r.it)).reduce((s, r) => s + r.minutes, 0);
   // "pontos de desgaste": quantidade × energia/saúde × nível
-  const harm = rows.filter(r => isBad(r.it)).map(r => ({ ...r, score: r.qty * (r.it.health || 0) * r.it.level / 5 }));
+  const harm = rows.filter(r => isBad(r.it)).map(r => ({ ...r, score: r.count * (r.it.health || 0) * r.it.level / 5 }));
   const harmTotal = harm.reduce((s, r) => s + r.score, 0);
   const goodDone = rows.filter(r => !isBad(r.it)).reduce((s, r) => s + r.qty, 0);
   const refl = state.reflections.filter(r => r.ts >= since);
@@ -538,8 +586,28 @@ function money(v) {
   return brl(v);
 }
 const badItems = () => state.items.filter(isBad);
-const weeklyCost = it => (it && isBad(it) ? it.cost || 0 : 0);
-const weeklyMin = it => (it && isBad(it) ? it.minutes || 0 : 0);
+/**
+ * Ritmo semanal de um vício. Com 7+ dias de acompanhamento e algum registro, usa os registros
+ * (últimos 90 dias); antes disso, usa a estimativa informada no card.
+ */
+function weeklyRate(it) {
+  const imp = impactOf(it);
+  if (!imp) return { cost: 0, minutes: 0, count: 0, source: 'nenhum' };
+  const logs = logsOf(it.id);
+  const start = Math.min(it.createdAt || Date.now(), ...logs.map(l => l.ts));
+  const tracked = (Date.now() - start) / DAY;
+  if (logs.length && tracked >= 7) {
+    const days = Math.min(tracked, 90), sp = itemSpend(it.id, Date.now() - days * DAY);
+    return { cost: sp.cost / days * 7, minutes: sp.minutes / days * 7, count: sp.count / days * 7, source: 'registros' };
+  }
+  return { cost: imp === 'dinheiro' ? it.cost || 0 : 0, minutes: imp === 'tempo' ? it.minutes || 0 : 0, count: 0, source: logs.length ? 'poucos' : 'estimativa' };
+}
+const weeklyCost = it => weeklyRate(it).cost;
+const weeklyMin = it => weeklyRate(it).minutes;
+const monthStart = () => { const d = new Date(); d.setDate(1); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const yearStart = () => new Date(new Date().getFullYear(), 0, 1).getTime();
+const HARM_FACES = ['', '🙂', '😐', '😕', '😣', '😵'];
+const vezes = n => `${num(n)} vez${n === 1 ? '' : 'es'}`;
 
 /** Valor futuro de aportes mensais (juros compostos). */
 function invested(weekly, years) {
@@ -583,8 +651,7 @@ function impactHtml(weekly, minutes) {
 
 /** Simulador "e se eu reduzisse?" dentro dos detalhes do card. */
 function reductionHtml(it) {
-  const w = weeklyCost(it), m = weeklyMin(it);
-  if (!w && !m) return '';
+  if (!weeklyCost(it) && !weeklyMin(it)) return '';
   return `
     <div class="panel sim">
       <h3>🔮 E se eu reduzisse?</h3>
@@ -607,34 +674,82 @@ function bindReduction(it) {
   r.oninput = upd; upd();
 }
 
-/** Topo do Resumo: previsão total + simulador livre. */
+/** Painel de impacto nos detalhes de um vício, conforme o que ele tira. */
+function badDetailHtml(it) {
+  const imp = impactOf(it), rate = weeklyRate(it), ms = monthStart(), ys = yearStart();
+  const mo = itemSpend(it.id, ms), yr = itemSpend(it.id, ys), s = streak(it);
+  const basis = rate.source === 'registros' ? 'Pelo ritmo dos seus registros'
+    : imp === 'dinheiro' && it.cost ? `Pela sua estimativa de ${money(it.cost)} por semana (até ter 7 dias de registros)`
+    : imp === 'tempo' && it.minutes ? `Pela sua estimativa de ${hoursText(it.minutes)} por semana (até ter 7 dias de registros)` : '';
+  const stats = imp === 'dinheiro'
+    ? [['gasto no mês', money(mo.cost)], ['gasto no ano', money(yr.cost)], ['dias sem', s]]
+    : imp === 'tempo'
+    ? [['tempo no mês', hoursText(mo.minutes)], ['tempo no ano', hoursText(yr.minutes)], ['dias sem', s]]
+    : [['no mês', vezes(mo.count)], ['no ano', vezes(yr.count)], ['dias sem', s]];
+  let forecast;
+  if (imp === 'dinheiro' || imp === 'tempo') {
+    forecast = (rate.cost || rate.minutes)
+      ? `<p class="muted">${basis}:</p>${impactHtml(rate.cost, rate.minutes)}`
+      : `<p class="muted">Registre quando ${imp === 'dinheiro' ? 'gastar' : 'usar'} (ou informe uma estimativa semanal em Editar) para ver a previsão.</p>`;
+  } else {
+    const perYear = rate.source === 'registros' ? rate.count * 52 : 0;
+    forecast = `
+      <p class="harm-line">Isso afeta sua <b>${IMPACTS[imp].label.toLowerCase()}</b>: ${HARM_FACES[it.health] || ''} ${it.health || '?'}/5</p>
+      ${perYear ? `<p class="impact-note">No ritmo atual: <b>~${num(Math.round(rate.count * 10) / 10)} vezes por semana</b> — cerca de <b>${num(Math.round(perYear))} vezes por ano</b>.</p>` : '<p class="impact-note">Toque em +1 quando acontecer: com 7 dias de registros o app mostra seu ritmo e a previsão do ano.</p>'}
+      ${s > 0 && logsOf(it.id).length ? `<p class="impact-note">🧘 Você está há <b>${s} dia${s === 1 ? '' : 's'}</b> sem. Continue!</p>` : ''}`;
+  }
+  return `
+    <div class="kpis three">${stats.map(([l, v]) => `<div class="stat"><b>${v}</b><small>${l}</small></div>`).join('')}</div>
+    <div class="panel impact"><h3>📈 Previsão</h3>${forecast}</div>
+    ${reductionHtml(it)}`;
+}
+
+/** Topo do Resumo: previsão por tipo de impacto + simulador livre. */
 function renderForecast() {
   const bad = badItems();
-  const w = bad.reduce((s, i) => s + weeklyCost(i), 0), m = bad.reduce((s, i) => s + weeklyMin(i), 0);
-  const ranked = bad.filter(i => weeklyCost(i) || weeklyMin(i)).sort((a, b) => weeklyCost(b) - weeklyCost(a) || weeklyMin(b) - weeklyMin(a));
-  const maxW = Math.max(1e-9, ...ranked.map(weeklyCost));
+  const money_ = bad.filter(i => impactOf(i) === 'dinheiro'), time_ = bad.filter(i => impactOf(i) === 'tempo');
+  const other = bad.filter(i => impactOf(i) === 'saude' || impactOf(i) === 'energia');
+  const w = money_.reduce((s, i) => s + weeklyCost(i), 0), m = time_.reduce((s, i) => s + weeklyMin(i), 0);
+  const ms = monthStart();
+  const rank = (list, val, fmt) => {
+    const max = Math.max(1e-9, ...list.map(val));
+    return list.filter(i => val(i) > 0).sort((a, b) => val(b) - val(a)).map(i => `
+      <div class="rank-row" style="--k: var(--${i.kind})">
+        <span>${esc(i.emoji)}</span><span>${esc(i.name)}</span><b>${fmt(val(i))}</b>
+        <div class="meter"><i style="width:${val(i) / max * 100}%"></i></div>
+      </div>`).join('');
+  };
   $('#forecast').innerHTML = `
+    ${!bad.length ? '<div class="panel"><p class="muted">Crie um card de vício ou hábito ruim para ver o impacto.</p></div>' : ''}
+    ${money_.length ? `
     <div class="panel">
-      <h2>📈 Previsão dos seus vícios</h2>
-      ${bad.length ? `<p class="muted">Com base no que você informou em cada card (${money(w)} e ${hoursText(m)} por semana).</p>
-      ${impactHtml(w, m)}
-      ${ranked.map(i => `
-        <div class="rank-row" style="--k: var(--${i.kind})">
-          <span>${esc(i.emoji)}</span><span>${esc(i.name)}</span><b>${weeklyCost(i) ? money(weeklyCost(i) * 52) + '/ano' : hoursText(weeklyMin(i) * 52) + '/ano'}</b>
-          <div class="meter"><i style="width:${weeklyCost(i) / maxW * 100}%"></i></div>
-        </div>`).join('')}` : '<p class="muted">Crie um card de vício ou hábito ruim para ver a previsão.</p>'}
-    </div>
+      <h2>💰 Dinheiro</h2>
+      <p class="muted">Gasto no mês: <b>${money(money_.reduce((s, i) => s + itemSpend(i.id, ms).cost, 0))}</b> · no ritmo atual, ${money(w)} por semana:</p>
+      ${impactHtml(w, 0)}
+      ${rank(money_, i => weeklyCost(i) * 52, v => money(v) + '/ano')}
+    </div>` : ''}
+    ${time_.length ? `
+    <div class="panel">
+      <h2>⏱️ Tempo</h2>
+      <p class="muted">Tempo no mês: <b>${hoursText(time_.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0))}</b> · no ritmo atual, ${hoursText(m)} por semana:</p>
+      ${impactHtml(0, m)}
+      ${rank(time_, i => weeklyMin(i) * 52, v => hoursText(v) + '/ano')}
+    </div>` : ''}
+    ${other.length ? `
+    <div class="panel">
+      <h2>❤️ Saúde e 🔋 energia</h2>
+      ${other.map(i => { const c = itemSpend(i.id, ms).count, s = streak(i); return `
+        <div class="log-row"><span>${esc(i.emoji)} ${esc(i.name)} <small class="muted">${IMPACTS[impactOf(i)].icon} ${HARM_FACES[i.health] || ''}</small></span>
+        <span><b>${vezes(c)}</b> no mês${logsOf(i.id).length ? ` · ${s} dia${s === 1 ? '' : 's'} sem` : ''}</span></div>`; }).join('')}
+    </div>` : ''}
     <div class="panel">
       <h2>🧮 Simulador</h2>
       <p class="muted">Quanto eu gastaria se fosse <b>X</b> toda semana?</p>
-      <div class="row">
-        <label class="grow">Gasto por semana (R$)<input id="sim-week" type="number" min="0" step="1" inputmode="decimal" value="${w ? Math.round(w) : 100}"></label>
-        <label class="grow">Horas por semana<input id="sim-hours" type="number" min="0" step="0.5" inputmode="decimal" value="${m ? Math.round(m / 60 * 2) / 2 : 0}"></label>
-      </div>
+      <label>Gasto por semana (R$)<input id="sim-week" type="number" min="0" step="1" inputmode="decimal" value="${w ? Math.round(w) : 100}"></label>
       <div id="sim-result"></div>
     </div>`;
-  const upd = () => { $('#sim-result').innerHTML = impactHtml(parseFloat($('#sim-week').value) || 0, (parseFloat($('#sim-hours').value) || 0) * 60); };
-  $('#sim-week').oninput = upd; $('#sim-hours').oninput = upd; upd();
+  const upd = () => { $('#sim-result').innerHTML = impactHtml(parseFloat($('#sim-week').value) || 0, 0); };
+  $('#sim-week').oninput = upd; upd();
 }
 
 /* ================= Metas com recompensa ================= */

@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=13';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=14';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -12,9 +12,10 @@ const USER_KEY = 'habitos-rotinas:user';
 const TABLES = {
   items: {
     name: 'hab_cards',
-    toRow: i => ({ id: i.id, emoji: i.emoji, name: i.name, kind: i.kind, level: i.level, goal: i.goal, unit: i.unit,
+    toRow: i => ({ id: i.id, emoji: i.emoji, name: i.name, kind: i.kind, level: i.level, goal: i.impact || i.goal || 'reduzir', unit: i.unit,
       cost: i.cost, minutes: i.minutes || 0, daily_limit: i.limit ?? null, health: i.health, why: i.why, created_at: new Date(i.createdAt).toISOString() }),
     fromRow: r => ({ id: r.id, emoji: r.emoji || '', name: r.name, kind: r.kind, level: r.level, goal: r.goal, unit: r.unit,
+      ...(['dinheiro', 'tempo', 'saude', 'energia'].includes(r.goal) ? { impact: r.goal } : {}),
       cost: +r.cost || 0, minutes: +r.minutes || 0, limit: r.daily_limit == null ? null : +r.daily_limit, health: r.health, why: r.why || '',
       createdAt: Date.parse(r.created_at) }),
   },
@@ -68,7 +69,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=13');
+    const { createClient } = await import('./vendor/neon.js?v=14');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;

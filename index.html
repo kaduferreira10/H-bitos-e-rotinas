@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=13">
-  <script src="theme.js?v=13"></script>
+  <link rel="stylesheet" href="styles.css?v=14">
+  <script src="theme.js?v=14"></script>
 </head>
 <body>
   <header class="topbar">
@@ -128,7 +128,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.9</p>
+      <p class="muted center">Hábitos e Rotinas · v0.10</p>
     </section>
   </main>
 
@@ -165,11 +165,19 @@
         <label><input type="radio" name="kind" value="rotina"><span><b>🔵 Rotina</b><small>quero fazer todo dia</small></span></label>
       </fieldset>
 
-      <div class="row">
-        <label class="grow" id="cost-label">Gasto por dia (R$)<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="opcional"></label>
-        <label class="grow" id="minutes-label">Tempo por dia (min)<input name="minutes" type="number" step="1" min="0" inputmode="numeric" placeholder="opcional"></label>
+      <fieldset class="choice impacts" id="impact-box">
+        <legend>O que isso mais te tira?</legend>
+        <label><input type="radio" name="impact" value="dinheiro" checked><span>💰<small>Dinheiro</small></span></label>
+        <label><input type="radio" name="impact" value="tempo"><span>⏱️<small>Tempo</small></span></label>
+        <label><input type="radio" name="impact" value="saude"><span>❤️<small>Saúde</small></span></label>
+        <label><input type="radio" name="impact" value="energia"><span>🔋<small>Energia</small></span></label>
+      </fieldset>
+      <p class="muted small" id="impact-hint"></p>
+
+      <div class="row" id="amount-row">
+        <label class="grow" id="cost-label">Custa por vez (R$)<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="opcional"></label>
+        <label class="grow" id="minutes-label">Tempo por vez (min)<input name="minutes" type="number" step="1" min="0" inputmode="numeric" placeholder="opcional"></label>
       </div>
-      <p class="muted small" id="per-day-hint">Uma estimativa basta: numa semana normal, quanto vai nisso? Com isso o app mostra o impacto no seu ano — não precisa registrar nada.</p>
 
       <fieldset class="choice harm" id="harm-box">
         <legend>Quanto isso te faz mal?</legend>
@@ -203,13 +211,28 @@
     </form>
   </dialog>
 
+  <!-- Modal: registro rápido (valor ou tempo) -->
+  <dialog id="dlg-quick">
+    <form method="dialog" id="form-quick">
+      <h2 id="quick-title">Quanto você gastou?</h2>
+      <div class="presets left" id="quick-chips"></div>
+      <label id="quick-label">Valor (R$)<input name="value" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+      <label>Gatilho / contexto (opcional)<input name="note" placeholder="Ex.: estresse, festa, tédio…"></label>
+      <div class="actions">
+        <span class="grow"></span>
+        <button value="cancel" formnovalidate class="btn">Cancelar</button>
+        <button value="save" class="btn primary">Registrar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Modal: registrar -->
   <dialog id="dlg-log">
     <form method="dialog" id="form-log">
       <h2 id="dlg-log-title">Registrar</h2>
       <div class="row">
-        <label class="grow">Quantidade<input name="qty" type="number" min="0" step="any" value="1" inputmode="decimal"></label>
-        <label class="grow">Valor gasto (R$)<input name="cost" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        <label class="grow" id="log-qty-label">Quantidade<input name="qty" type="number" min="0" step="any" value="1" inputmode="decimal"></label>
+        <label class="grow" id="log-cost-label">Valor gasto (R$)<input name="cost" type="number" min="0" step="0.01" inputmode="decimal"></label>
       </div>
       <label>Quando<input name="ts" type="datetime-local"></label>
       <label>Gatilho / contexto (opcional)
@@ -293,6 +316,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=13"></script>
+  <script type="module" src="app.js?v=14"></script>
 </body>
 </html>
