@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=15';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=16';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -37,6 +37,12 @@ const TABLES = {
     fromRow: r => ({ id: r.id, itemId: r.card_id, type: r.type, target: +r.target, baselineWeek: r.baseline_week == null ? null : +r.baseline_week,
       reward: r.reward, rewardEmoji: r.reward_emoji || '🎁', startedAt: Date.parse(r.started_at), completedAt: ms(r.completed_at), claimedAt: ms(r.claimed_at) }),
   },
+  moods: {
+    name: 'hab_humor',
+    optional: true,
+    toRow: m => ({ id: m.id, card_id: m.itemId, registro_id: m.logId, ts: new Date(m.ts).toISOString(), mood: m.mood }),
+    fromRow: r => ({ id: r.id, itemId: r.card_id, logId: r.registro_id, ts: Date.parse(r.ts), mood: r.mood }),
+  },
   reminders: {
     name: 'hab_lembretes',
     optional: true,
@@ -52,15 +58,15 @@ const MIN_PENDING = 'habitos-rotinas:minutes-pending'; // tempo ainda não envia
 let noMinutesColumn = false; // coluna nova: até o SQL ser rodado, o tempo fica só no aparelho
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['items', 'logs', 'reflections', 'goals', 'reminders'];
-const DELETE_ORDER = ['logs', 'reflections', 'goals', 'reminders', 'items'];
+const UPSERT_ORDER = ['items', 'logs', 'moods', 'reflections', 'goals', 'reminders'];
+const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'items'];
 
 let client = null;
 let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
 export let user = null;
 
-const empty = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [] });
+const empty = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [] });
 const readSnap = () => { try { return JSON.parse(localStorage.getItem(SNAP_KEY)); } catch { return null; } };
 const writeSnap = s => localStorage.setItem(SNAP_KEY, JSON.stringify(s));
 const clone = s => JSON.parse(JSON.stringify(s));
@@ -69,7 +75,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=15');
+    const { createClient } = await import('./vendor/neon.js?v=16');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;

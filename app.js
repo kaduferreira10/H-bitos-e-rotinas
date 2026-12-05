@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=15';
+import * as sync from './sync.js?v=16';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -17,9 +17,9 @@ let state = load();
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [] };
+    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [], moods: d.moods || [] };
   } catch (_) { /* dados corrompidos: começa vazio */ }
-  return { items: [], logs: [], reflections: [], goals: [], reminders: [] };
+  return { items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [] };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); sync.schedule(); }
 let checkingGoals = false;
@@ -140,7 +140,7 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 
 function render() {
   afterChange();
-  if (currentView === 'cards') { renderCards(); renderReminderBanner(); }
+  if (currentView === 'cards') { renderCheckin(); renderCards(); renderReminderBanner(); }
   if (currentView === 'metas') renderGoals();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') { renderForecast(); renderStats(); }
@@ -233,8 +233,9 @@ function quickLog(id) {
   const log = { id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' };
   state.logs.push(log); save();
   if (navigator.vibrate) navigator.vibrate(15);
-  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); save(); render(); });
+  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); });
   render(); // depois do aviso, para a comemoração de meta aparecer por cima
+  if (imp) askMood(log);
 }
 
 /* ---------- Registro rápido: quanto gastou / quanto tempo ---------- */
@@ -247,6 +248,7 @@ function openQuick(id) {
   $('#quick-label').firstChild.textContent = money_ ? 'Valor (R$)' : 'Tempo (minutos)';
   formQuick.value.step = money_ ? '0.01' : '1';
   formQuick.value.value = ''; formQuick.note.value = '';
+  $$('#form-quick [name=mood]').forEach(r => { r.checked = false; });
   const recent = [...new Set(logsOf(id).sort((a, b) => b.ts - a.ts).map(l => money_ ? l.cost : l.qty).filter(v => v > 0))].slice(0, 3);
   const chips = money_ ? recent : [...new Set([15, 30, 60, 120, 180, ...recent])].sort((a, b) => a - b).slice(0, 6);
   $('#quick-chips').innerHTML = chips.map(v => `<button type="button" class="preset quick-chip" data-v="${v}">${money_ ? brl(v) : fmtMin(v)}</button>`).join('');
@@ -258,12 +260,117 @@ formQuick.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
   const it = item(quickId), v = parseFloat(formQuick.value.value) || 0, money_ = impactOf(it) === 'dinheiro';
   const log = { id: uid(), itemId: quickId, ts: Date.now(), qty: money_ ? 1 : v, cost: money_ ? v : null, note: formQuick.note.value.trim() };
-  state.logs.push(log); save();
+  state.logs.push(log);
+  const mood = +($('#form-quick [name=mood]:checked')?.value || 0);
+  if (mood) addLogMood(log, mood);
+  save();
   if (navigator.vibrate) navigator.vibrate(15);
-  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado`, () => { state.logs = state.logs.filter(l => l !== log); save(); render(); if (dlgDetail.open) openDetail(it.id); });
+  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgDetail.open) openDetail(it.id); });
   render();
   if (dlgDetail.open) openDetail(it.id);
 };
+
+/* ================= Humor ================= */
+const checkins = () => state.moods.filter(m => !m.itemId);
+const todayCheckin = () => checkins().find(m => dayKey(m.ts) === dayKey(Date.now()));
+const moodsOf = id => state.moods.filter(m => m.itemId === id);
+const avg = a => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+const moodFace = v => MOODS[Math.max(1, Math.min(5, Math.round(v)))];
+const fmtMood = v => `${moodFace(v)} ${num(Math.round(v * 10) / 10)}`;
+
+function addLogMood(log, mood) {
+  state.moods = state.moods.filter(m => m.logId !== log.id);
+  state.moods.push({ id: uid(), itemId: log.itemId, logId: log.id, ts: Date.now(), mood });
+}
+function removeLogMood(logId) { state.moods = state.moods.filter(m => m.logId !== logId); }
+
+function setCheckin(mood) {
+  const cur = todayCheckin();
+  if (cur) { cur.mood = mood; cur.ts = Date.now(); } else state.moods.push({ id: uid(), itemId: null, logId: null, ts: Date.now(), mood });
+  save();
+}
+
+/** Check-in do dia no topo dos cards. */
+function renderCheckin() {
+  const box = $('#checkin'), c = todayCheckin();
+  box.hidden = !state.items.length;
+  if (c && !box.dataset.editing) {
+    box.className = 'checkin done';
+    box.innerHTML = `<span class="face">${MOODS[c.mood]}</span><p>Seu humor hoje</p><button class="btn" id="checkin-edit">Mudar</button>`;
+    $('#checkin-edit').onclick = () => { box.dataset.editing = '1'; renderCheckin(); };
+    return;
+  }
+  box.className = 'checkin';
+  box.innerHTML = `<p>Como você está hoje?</p>
+    <div class="mood-pick">${[['Mal'], ['Ruim'], ['Neutro'], ['Bem'], ['Ótimo']].map(([l], i) =>
+      `<button type="button" data-checkin="${i + 1}" class="${c?.mood === i + 1 ? 'on' : ''}">${MOODS[i + 1]}<small>${l}</small></button>`).join('')}</div>`;
+  $$('[data-checkin]', box).forEach(b => b.onclick = () => {
+    delete box.dataset.editing;
+    setCheckin(+b.dataset.checkin);
+    if (navigator.vibrate) navigator.vibrate(15);
+    toast(`${MOODS[+b.dataset.checkin]} Humor de hoje salvo`);
+    render();
+  });
+}
+
+/** Depois de um registro de vício: "como você se sente agora?" */
+const dlgMood = $('#dlg-mood');
+let moodLog = null;
+function askMood(log) {
+  moodLog = log;
+  const it = item(log.itemId);
+  $('#mood-sub').textContent = `${it.emoji} ${it.name} registrado. Com o tempo, o app mostra como isso mexe com o seu humor.`;
+  $$('#mood-pick [data-mood]').forEach(b => b.classList.remove('on'));
+  dlgMood.showModal();
+}
+$$('#mood-pick [data-mood]').forEach(b => b.onclick = () => {
+  if (moodLog && state.logs.includes(moodLog)) { addLogMood(moodLog, +b.dataset.mood); save(); render(); if (dlgDetail.open) openDetail(moodLog.itemId); }
+  dlgMood.close();
+});
+
+/**
+ * Impacto de um vício no humor.
+ * after: média do "como se sente depois"; withDay/withoutDay: média do check-in nos dias
+ * em que o vício aconteceu (no dia ou na véspera) e nos outros dias.
+ */
+function moodImpact(it) {
+  const after = moodsOf(it.id).map(m => m.mood);
+  const days = new Set(logsOf(it.id).flatMap(l => [dayKey(l.ts), dayKey(l.ts + DAY)]));
+  const ci = checkins(), withD = [], withoutD = [];
+  for (const c of ci) (days.has(dayKey(c.ts)) ? withD : withoutD).push(c.mood);
+  return { after: avg(after), afterN: after.length, with: avg(withD), withN: withD.length, without: avg(withoutD), withoutN: withoutD.length };
+}
+function moodImpactHtml(it, compact = false) {
+  const m = moodImpact(it), parts = [];
+  if (m.afterN) parts.push(`Depois de ${esc(it.name.toLowerCase())}, você costuma se sentir <b>${fmtMood(m.after)}</b> <small class="muted">(${m.afterN} resposta${m.afterN === 1 ? '' : 's'})</small>`);
+  if (m.withN >= 2 && m.withoutN >= 2) {
+    const d = m.with - m.without;
+    parts.push(`Seu humor nos dias com isso (ou no dia seguinte): <b>${fmtMood(m.with)}</b> · nos outros dias: <b>${fmtMood(m.without)}</b>` +
+      (Math.abs(d) >= 0.3 ? ` — <b>${d < 0 ? `${num(Math.round(-d * 10) / 10)} ponto${-d >= 1.05 ? 's' : ''} pior` : `${num(Math.round(d * 10) / 10)} ponto${d >= 1.05 ? 's' : ''} melhor`}</b>` : ' — quase igual'));
+  }
+  if (!parts.length) return compact ? '' : '<p class="muted">Responda "como se sente" ao registrar e faça o check-in do dia: em poucos dias o app mostra como isso afeta o seu humor.</p>';
+  return parts.map(p => `<p class="mood-cmp">${p}</p>`).join('');
+}
+
+/** Painel de humor no Resumo. */
+function moodPanelHtml() {
+  const ci = checkins(), strip = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = startOfDay() - i * DAY, c = ci.find(m => dayKey(m.ts) === dayKey(d));
+    strip.push(`<div><span>${c ? MOODS[c.mood] : '·'}</span><small>${new Date(d).getDate()}</small></div>`);
+  }
+  const week = ci.filter(m => m.ts >= startOfDay() - 6 * DAY).map(m => m.mood);
+  const rows = badItems().map(it => ({ it, m: moodImpact(it) }))
+    .filter(r => r.m.afterN || (r.m.withN >= 2 && r.m.withoutN >= 2))
+    .sort((a, b) => (a.m.withN >= 2 && a.m.withoutN >= 2 ? a.m.with - a.m.without : a.m.after - 3) - (b.m.withN >= 2 && b.m.withoutN >= 2 ? b.m.with - b.m.without : b.m.after - 3));
+  return `
+    <div class="panel">
+      <h2>😊 Humor</h2>
+      ${ci.length ? `<p class="muted">Check-ins dos últimos 14 dias${week.length ? ` · média da semana: <b>${fmtMood(avg(week))}</b>` : ''}</p>
+      <div class="mood-strip">${strip.join('')}</div>` : '<p class="muted">Faça o check-in "Como você está hoje?" na tela de cards para acompanhar seu humor.</p>'}
+      ${rows.map(r => `<h3 style="margin:12px 0 2px">${esc(r.it.emoji)} ${esc(r.it.name)}</h3>${moodImpactHtml(r.it, true)}`).join('')}
+    </div>`;
+}
 
 /* ---------- Criar / editar card ---------- */
 const PRESETS = [
@@ -369,6 +476,7 @@ $('#btn-delete-item').onclick = () => {
   if (!confirm(`Excluir "${it.name}" e todos os seus registros?`)) return;
   state.items = state.items.filter(i => i.id !== editingId);
   state.logs = state.logs.filter(l => l.itemId !== editingId);
+  state.moods = state.moods.filter(m => m.itemId !== editingId);
   state.reflections.forEach(r => { if (r.itemId === editingId) r.itemId = null; });
   state.goals = state.goals.filter(g => g.itemId !== editingId);
   save(); dlgItem.close(); render();
@@ -455,7 +563,7 @@ function openDetail(id) {
       </div>
       <div>${logs.length ? logs.map(l => `
         <div class="log-row">
-          <span>${fmtDate(l.ts)} · ${impactOf(it) === 'dinheiro' ? `<b>${brl(l.cost || 0)}</b>` : impactOf(it) === 'tempo' ? `<b>${fmtMin(l.qty)}</b>` : impactOf(it) ? '<b>1 vez</b>' : `<b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}`}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}</span>
+          <span>${fmtDate(l.ts)} · ${impactOf(it) === 'dinheiro' ? `<b>${brl(l.cost || 0)}</b>` : impactOf(it) === 'tempo' ? `<b>${fmtMin(l.qty)}</b>` : impactOf(it) ? '<b>1 vez</b>' : `<b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}`}${(m => (m ? ` · ${MOODS[m.mood]}` : ''))(state.moods.find(m => m.logId === l.id))}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}</span>
           <button class="btn" data-del-log="${l.id}" aria-label="Apagar registro">🗑️</button>
         </div>`).join('') : '<p class="muted">Nenhum registro ainda.</p>'}
       </div>
@@ -463,9 +571,9 @@ function openDetail(id) {
   $('#btn-log-detail').onclick = () => (impactOf(it) === 'dinheiro' || impactOf(it) === 'tempo' ? openQuick(id) : quickLog(id));
   if (isBad(it)) bindReduction(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
-    const log = state.logs.find(l => l.id === b.dataset.delLog);
-    state.logs = state.logs.filter(l => l !== log); save(); render(); openDetail(id);
-    toast('Registro apagado', () => { state.logs.push(log); save(); render(); openDetail(id); });
+    const log = state.logs.find(l => l.id === b.dataset.delLog), moods = state.moods.filter(m => m.logId === log.id);
+    state.logs = state.logs.filter(l => l !== log); state.moods = state.moods.filter(m => m.logId !== log.id); save(); render(); openDetail(id);
+    toast('Registro apagado', () => { state.logs.push(log); state.moods.push(...moods); save(); render(); openDetail(id); });
   });
   if (!dlgDetail.open) dlgDetail.showModal();
 }
@@ -701,6 +809,7 @@ function badDetailHtml(it) {
   return `
     <div class="kpis three">${stats.map(([l, v]) => `<div class="stat"><b>${v}</b><small>${l}</small></div>`).join('')}</div>
     <div class="panel impact"><h3>📈 Previsão</h3>${forecast}</div>
+    <div class="panel"><h3>😊 Humor</h3>${moodImpactHtml(it)}</div>
     ${reductionHtml(it)}`;
 }
 
@@ -742,6 +851,7 @@ function renderForecast() {
         <div class="log-row"><span>${esc(i.emoji)} ${esc(i.name)} <small class="muted">${IMPACTS[impactOf(i)].icon} ${HARM_FACES[i.health] || ''}</small></span>
         <span><b>${vezes(c)}</b> no mês${logsOf(i.id).length ? ` · ${s} dia${s === 1 ? '' : 's'} sem` : ''}</span></div>`; }).join('')}
     </div>` : ''}
+    ${bad.length ? moodPanelHtml() : ''}
     <div class="panel">
       <h2>🧮 Simulador</h2>
       <p class="muted">Quanto eu gastaria se fosse <b>X</b> toda semana?</p>
@@ -1148,14 +1258,14 @@ $('#input-import').onchange = async e => {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.items)) throw new Error();
     if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || []; state.reminders = d.reminders || [];
+    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || []; state.reminders = d.reminders || []; state.moods = d.moods || [];
     save(); toast('Backup importado'); go('cards');
   } catch { alert('Arquivo de backup inválido.'); }
   e.target.value = '';
 };
 $('#btn-reset').onclick = () => {
   if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
-  state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; save(); go('cards');
+  state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; state.moods = []; save(); go('cards');
 };
 
 /* ================= Conta / sincronização ================= */
@@ -1176,7 +1286,7 @@ function renderAccount() {
 const syncHooks = {
   getState: () => state,
   setState: s => {
-    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [] };
+    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [], moods: s.moods || [] };
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     render();
   },
