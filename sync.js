@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=16';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=17';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -75,7 +75,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=16');
+    const { createClient } = await import('./vendor/neon.js?v=17');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;

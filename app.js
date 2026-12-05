@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=16';
+import * as sync from './sync.js?v=17';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -296,11 +296,13 @@ function renderCheckin() {
   box.hidden = !state.items.length;
   if (c && !box.dataset.editing) {
     box.className = 'checkin done';
-    box.innerHTML = `<span class="face">${MOODS[c.mood]}</span><p>Seu humor hoje</p><button class="btn" id="checkin-edit">Mudar</button>`;
+    const remOn = state.reminders.some(r => isMoodReminder(r) && r.ativo);
+    box.innerHTML = `<span class="face">${MOODS[c.mood]}</span><p>Seu humor hoje${remOn ? '' : '<br><button type="button" class="linkish" id="checkin-rem">🔔 Lembrar todo dia à noite</button>'}</p><button class="btn" id="checkin-edit">Mudar</button>`;
     $('#checkin-edit').onclick = () => { box.dataset.editing = '1'; renderCheckin(); };
+    if (!remOn) $('#checkin-rem').onclick = enableMoodReminder;
     return;
   }
-  box.className = 'checkin';
+  box.className = 'checkin' + (box.classList.contains('pulse') ? ' pulse' : '');
   box.innerHTML = `<p>Como você está hoje?</p>
     <div class="mood-pick">${[['Mal'], ['Ruim'], ['Neutro'], ['Bem'], ['Ótimo']].map(([l], i) =>
       `<button type="button" data-checkin="${i + 1}" class="${c?.mood === i + 1 ? 'on' : ''}">${MOODS[i + 1]}<small>${l}</small></button>`).join('')}</div>`;
@@ -1072,7 +1074,10 @@ $('#btn-delete-goal').onclick = () => {
 /* ================= Lembretes diários ================= */
 const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const MOOD_REMINDER = { label: '😊 Humor da noite', hora: '21:00', texto: 'Como foi seu dia? Toque e marque seu humor 😊' };
+const isMoodReminder = r => /humor/i.test(r.texto || '');
 const REMINDER_PRESETS = [
+  MOOD_REMINDER,
   { label: '🌙 Registro da noite', hora: '21:00', texto: 'Como foi seu dia? Toque para registrar seus hábitos ✍️' },
   { label: '☀️ Rotina da manhã', hora: '07:30', texto: 'Bom dia! Hora da sua rotina da manhã ☀️' },
   { label: '💧 Beber água', hora: '15:00', texto: 'Já bebeu água hoje? 💧' },
@@ -1188,15 +1193,39 @@ async function renderReminders() {
       toast('Lembrete apagado', () => { state.reminders.push(r); commit(); });
     };
   });
-  $$('#reminder-presets [data-rpreset]').forEach(b => b.onclick = async () => {
-    const p = REMINDER_PRESETS[+b.dataset.rpreset];
-    state.reminders.push({ id: uid(), hora: p.hora, dias: [0, 1, 2, 3, 4, 5, 6], texto: p.texto, ativo: true, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
-    save(); await renderReminders();
-    if (await pushState() === 'off') toast('Lembrete criado. Agora toque em "Ativar notificações".');
-    else toast(`Lembrete criado para as ${p.hora}.`);
-    if (!p.texto) $('#reminders [data-rem]:last-child .rem-text')?.focus();
-  });
+  $$('#reminder-presets [data-rpreset]').forEach(b => b.onclick = () => addReminder(REMINDER_PRESETS[+b.dataset.rpreset]));
 }
+
+async function addReminder(p) {
+  state.reminders.push({ id: uid(), hora: p.hora, dias: [0, 1, 2, 3, 4, 5, 6], texto: p.texto, ativo: true, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
+  save(); await renderReminders();
+  if (await pushState() !== 'on') toast('Lembrete criado. Agora toque em "Ativar notificações".');
+  else toast(`Lembrete criado para as ${p.hora}.`);
+  if (!p.texto) $('#reminders [data-rem]:last-child .rem-text')?.focus();
+}
+
+/** Atalho no check-in: liga o lembrete de humor da noite. */
+async function enableMoodReminder() {
+  if (!sync.enabled || !sync.user) { go('ajustes'); toast('Entre na sua conta para receber lembretes.'); return; }
+  go('ajustes');
+  const existing = state.reminders.find(isMoodReminder);
+  if (existing) { existing.ativo = true; save(); await renderReminders(); }
+  else await addReminder(MOOD_REMINDER);
+  $('#panel-reminders').scrollIntoView({ behavior: 'smooth' });
+  if (await pushState() === 'on') toast('🔔 Às 21h o app vai perguntar do seu humor. Dá para mudar o horário aqui.');
+}
+
+/** Veio de um lembrete: abre os cards com o check-in em destaque. */
+function fromReminder() {
+  go('cards');
+  const box = $('#checkin');
+  if (!todayCheckin() && box && !box.hidden) {
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    box.classList.remove('pulse'); void box.offsetWidth; box.classList.add('pulse');
+  }
+}
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'lembrete') fromReminder(); });
+window.addEventListener('hashchange', () => { if (location.hash === '#lembrete') { history.replaceState(null, '', location.pathname); fromReminder(); } });
 
 $('#btn-push').onclick = async () => {
   const b = $('#btn-push'); b.disabled = true;
@@ -1351,6 +1380,7 @@ $('#btn-logout').onclick = async () => {
     const u = await sync.init(syncHooks);
     if (!u) go('login'); else { $('#sync-dot').hidden = false; render(); refreshPushSubscription(); }
   }
+  if (location.hash === '#lembrete' && currentView !== 'login') { history.replaceState(null, '', location.pathname); fromReminder(); }
 })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

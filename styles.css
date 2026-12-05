@@ -325,7 +325,7 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
 .kpis.three .stat b { font-size: 18px; white-space: nowrap; }
 
 /* Humor */
-.checkin { background: var(--card); border-radius: 16px; padding: 12px 14px; margin-bottom: 12px; }
+.checkin { background: var(--surface); border-radius: 16px; padding: 12px 14px; margin-bottom: 12px; }
 .checkin p { margin: 0 0 8px; font-weight: 600; }
 .checkin.done { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 .checkin.done p { margin: 0; font-weight: 500; flex: 1; }
@@ -334,10 +334,13 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
 .mood-pick button { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 30px; line-height: 1.1;
   background: var(--bg); border: 1px solid var(--line, rgba(127,127,127,.2)); border-radius: 14px; padding: 8px 0; color: var(--text); cursor: pointer; }
 .mood-pick button small { font-size: 11px; color: var(--muted); }
-.mood-pick button:active, .mood-pick button.on { background: var(--accent); }
+.mood-pick button:active, .mood-pick button.on { background: var(--primary); }
 .mood-pick button.on small { color: var(--on-kind, #fff); }
 .small-moods span { font-size: 28px; }
 .mood-strip { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; text-align: center; margin: 8px 0; }
 .mood-strip span { font-size: 18px; }
 .mood-strip small { display: block; font-size: 10px; color: var(--muted); }
 .mood-cmp { margin: 6px 0; }
+.linkish { background: none; border: none; padding: 0; margin-top: 2px; color: var(--primary); font: inherit; font-size: 13px; cursor: pointer; }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 30% { box-shadow: 0 0 0 4px var(--primary); } }
+.checkin.pulse { animation: pulse 1.2s ease 3; }

@@ -1,6 +1,6 @@
 // Cache para funcionar offline. Mude a versão ao publicar mudanças.
-const CACHE = 'habitos-v16';
-const FILES = ['./', 'index.html', 'styles.css?v=16', 'app.js?v=16', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=16', 'sync.js?v=16', 'config.js?v=16', 'vendor/neon.js?v=16'];
+const CACHE = 'habitos-v17';
+const FILES = ['./', 'index.html', 'styles.css?v=17', 'app.js?v=17', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=17', 'sync.js?v=17', 'config.js?v=17', 'vendor/neon.js?v=17'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -33,7 +33,7 @@ self.addEventListener('push', e => {
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    for (const c of list) if ('focus' in c) return c.focus();
-    return self.clients.openWindow(e.notification.data?.url || './');
+    for (const c of list) if ('focus' in c) { c.postMessage({ type: 'lembrete' }); return c.focus(); }
+    return self.clients.openWindow((e.notification.data?.url || './').split('#')[0] + '#lembrete');
   }));
 });
