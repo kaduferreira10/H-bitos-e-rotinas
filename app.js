@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=20';
+import * as sync from './sync.js?v=21';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -87,6 +87,9 @@ function itemSpend(id, from = 0, to = Infinity) {
   }
   return { qty, cost, minutes, count };
 }
+/** Cor do card: a escolhida, ou a do tipo. */
+const CARD_COLORS = ['#e5484d', '#f76b15', '#e2a400', '#30a46c', '#12a594', '#0b9ad6', '#3e63dd', '#8e4ec6', '#d6409f', '#a0785a', '#7c8a99'];
+const cardColor = it => (it && it.color) || `var(--${it ? it.kind : 'vicio'})`;
 const isBad = it => KINDS[it.kind]?.bad;
 
 const sumSince = (id, since) => itemSpend(id, since);
@@ -194,7 +197,7 @@ function renderCards() {
          ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
          ${m.minutes ? `<span>⏱️ 30d: <b>${fmtMin(m.minutes)}</b></span>` : ''}`;
     return `
-    <article class="card" style="--k: var(--${it.kind})" data-id="${it.id}">
+    <article class="card" style="--k: ${cardColor(it)}" data-id="${it.id}">
       <div class="card-head">
         <span class="emoji">${esc(it.emoji || '•')}</span>
         <div style="min-width:0">
@@ -567,6 +570,14 @@ const dlgItem = $('#dlg-item'), formItem = $('#form-item');
 let editingId = null;
 formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
 
+let pickedColor = null;
+function renderSwatches() {
+  const kindVar = `var(--${formItem.kind.value})`;
+  $('#swatches').innerHTML = `<button type="button" class="swatch auto ${!pickedColor ? 'on' : ''}" data-color="" title="Automática (cor do tipo)" aria-label="Automática" style="--sw:${kindVar}"></button>` +
+    CARD_COLORS.map(c => `<button type="button" class="swatch ${pickedColor === c ? 'on' : ''}" data-color="${c}" style="--sw:${c}" aria-label="Cor ${c}"></button>`).join('');
+  $$('#swatches [data-color]').forEach(b => b.onclick = () => { pickedColor = b.dataset.color || null; renderSwatches(); });
+}
+
 function updateItemForm() {
   const f = formItem, bad = KINDS[f.kind.value].bad, imp = f.impact.value;
   $('#harm-box').hidden = !bad;
@@ -581,6 +592,7 @@ function updateItemForm() {
   $('#minutes-label').firstChild.textContent = bad ? 'Horas por semana (estimativa)' : 'Tempo por vez (min)';
   f.minutes.step = bad ? '0.5' : '1';
   $('#why-label').firstChild.textContent = bad ? 'Por que quer mudar? ' : 'Por que isso é importante? ';
+  renderSwatches();
 }
 $$('#form-item [name=impact]').forEach(r => r.onchange = updateItemForm);
 $$('#form-item [name=kind]').forEach(r => r.onchange = updateItemForm);
@@ -591,6 +603,7 @@ function fillItemForm(it) {
   f.kind.value = it.kind; f.unit.value = it.unit || 'vez';
   f.cost.value = it.cost > 0 ? it.cost : '';
   f.impact.value = impactOf(it) || 'dinheiro';
+  pickedColor = it.color || null; renderSwatches();
   f.minutes.value = it.minutes > 0 ? (KINDS[it.kind].bad ? Math.round(it.minutes / 60 * 2) / 2 : it.minutes) : '';
   f.health.value = String(it.health > 0 ? it.health : 3);
   f.why.value = it.why || '';
@@ -623,7 +636,7 @@ formItem.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
   const f = formItem, kind = f.kind.value, bad = KINDS[kind].bad, imp = bad ? f.impact.value : null;
   const data = {
-    emoji: f.emoji.value.trim() || '⭐', name: f.name.value.trim(), kind, impact: imp,
+    emoji: f.emoji.value.trim() || '⭐', name: f.name.value.trim(), kind, impact: imp, color: pickedColor,
     level: +f.level.value, goal: imp || 'aumentar', unit: imp === 'tempo' ? 'min' : (f.unit.value.trim() || 'vez'),
     cost: !bad || imp === 'dinheiro' ? parseFloat(f.cost.value) || 0 : 0,
     minutes: !bad ? parseFloat(f.minutes.value) || 0 : imp === 'tempo' ? (parseFloat(f.minutes.value) || 0) * 60 : 0,
@@ -709,7 +722,7 @@ function openDetail(id) {
   const healthTxt = it.health ? `faz mal: ${['', '🙂', '😐', '😕', '😣', '😵'][it.health]}` : '';
 
   $('#detail-body').innerHTML = `
-    <div style="--k: var(--${it.kind})">
+    <div style="--k: ${cardColor(it)}">
       <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
       <p class="muted"><span class="badge">${KINDS[it.kind].label}</span>${healthTxt ? ' · ' + healthTxt : ''}</p>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
@@ -818,7 +831,7 @@ function renderStats() {
   const bar = (list, key, fmt) => {
     const max = Math.max(1e-9, ...list.map(r => r[key]));
     return list.filter(r => r[key] > 0).sort((a, b) => b[key] - a[key]).map(r => `
-      <div class="rank-row" style="--k: var(--${r.it.kind})">
+      <div class="rank-row" style="--k: ${cardColor(r.it)}">
         <span>${esc(r.it.emoji)}</span><span>${esc(r.it.name)}</span><b>${fmt(r[key])}</b>
         <div class="meter"><i style="width:${r[key] / max * 100}%"></i></div>
       </div>`).join('') || '<p class="muted">Nada registrado no período.</p>';
@@ -994,7 +1007,7 @@ function renderForecast() {
   const rank = (list, val, fmt) => {
     const max = Math.max(1e-9, ...list.map(val));
     return list.filter(i => val(i) > 0).sort((a, b) => val(b) - val(a)).map(i => `
-      <div class="rank-row" style="--k: var(--${i.kind})">
+      <div class="rank-row" style="--k: ${cardColor(i)}">
         <span>${esc(i.emoji)}</span><span>${esc(i.name)}</span><b>${fmt(val(i))}</b>
         <div class="meter"><i style="width:${val(i) / max * 100}%"></i></div>
       </div>`).join('');
@@ -1129,7 +1142,7 @@ function renderGoals() {
   $('#goals').innerHTML = active.map(g => {
     const p = goalProgress(g), it = g.itemId && item(g.itemId);
     return `
-    <article class="goal ${p.done ? 'done' : ''}" style="--k: var(--${it ? it.kind : 'vicio'})" data-goal="${g.id}">
+    <article class="goal ${p.done ? 'done' : ''}" style="--k: ${cardColor(it)}" data-goal="${g.id}">
       <div class="goal-head">
         <span class="goal-reward">${esc(g.rewardEmoji || '🎁')}</span>
         <div style="min-width:0">

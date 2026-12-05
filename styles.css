@@ -386,3 +386,12 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
 .trig-row .meter { grid-column: 1 / -1; margin: 0; }
 .trig-tip { font-size: 13px; color: var(--muted); margin: 2px 0 10px; }
 .trig-when { margin: 10px 0 0; font-size: 14px; }
+
+/* Cor por card */
+.colors { border: none; padding: 0; margin: 8px 0; }
+.colors legend { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; background: var(--sw); cursor: pointer; padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700; }
+.swatch.auto { background: conic-gradient(var(--vicio), var(--habito_ruim), var(--habito), var(--rotina), var(--vicio)); }
+.swatch.on { border-color: var(--text); }

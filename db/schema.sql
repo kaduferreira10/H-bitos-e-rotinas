@@ -126,3 +126,6 @@ alter table public.hab_humor enable row level security;
 drop policy if exists dono on public.hab_humor;
 create policy dono on public.hab_humor for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
 grant select, insert, update, delete on public.hab_humor to authenticated;
+
+-- v0.17: cor por card
+alter table public.hab_cards add column if not exists color text;
