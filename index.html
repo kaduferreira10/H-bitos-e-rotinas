@@ -23,14 +23,15 @@
     <section id="view-login" class="view">
       <div class="panel login">
         <div class="login-icon">🗂️</div>
-        <h2>Entre para sincronizar</h2>
+        <h2 id="login-title">Entrar</h2>
         <p class="muted">Seus cards, registros e reflexões ficam salvos na nuvem e não se perdem se você limpar o navegador.</p>
         <form id="form-login">
           <label>E-mail<input name="email" type="email" autocomplete="email" required></label>
           <label>Senha<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+          <label id="confirm-wrap" hidden>Repita a senha<input name="confirm" type="password" autocomplete="new-password" minlength="8"></label>
           <p class="error" id="login-error" hidden></p>
-          <button class="btn primary block" value="in">Entrar</button>
-          <button class="btn block" value="up">Criar conta</button>
+          <button class="btn primary block" id="btn-login-submit">Entrar</button>
+          <p class="center muted" id="login-switch-text">Ainda não tem conta? <a href="#" id="login-switch">Criar conta</a></p>
         </form>
       </div>
     </section>

@@ -460,16 +460,34 @@ const syncHooks = {
   },
 };
 
+let loginMode = 'in';
+function setLoginMode(mode) {
+  loginMode = mode;
+  const up = mode === 'up', f = $('#form-login');
+  $('#login-title').textContent = up ? 'Criar conta' : 'Entrar';
+  $('#btn-login-submit').textContent = up ? 'Criar conta' : 'Entrar';
+  $('#confirm-wrap').hidden = !up;
+  f.confirm.required = up;
+  f.password.autocomplete = up ? 'new-password' : 'current-password';
+  $('#login-switch-text').firstChild.textContent = up ? 'Já tem conta? ' : 'Ainda não tem conta? ';
+  $('#login-switch').textContent = up ? 'Entrar' : 'Criar conta';
+  $('#login-error').hidden = true;
+}
+$('#login-switch').onclick = e => { e.preventDefault(); setLoginMode(loginMode === 'in' ? 'up' : 'in'); };
+
 $('#form-login').onsubmit = async e => {
   e.preventDefault();
-  const f = e.target, mode = e.submitter?.value || 'in';
+  const f = e.target, mode = loginMode;
   const err = $('#login-error');
   err.hidden = true;
+  if (mode === 'up' && f.password.value !== f.confirm.value) {
+    err.textContent = 'As senhas não são iguais.'; err.hidden = false; return;
+  }
   $$('button', f).forEach(b => b.disabled = true);
   try {
     const email = f.email.value.trim(), pass = f.password.value;
     if (mode === 'up') await sync.signUp(email, pass); else await sync.signIn(email, pass);
-    f.reset();
+    f.reset(); setLoginMode('in');
     $('#sync-dot').hidden = false;
     go('cards');
   } catch (ex) {

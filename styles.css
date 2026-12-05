@@ -191,3 +191,7 @@ textarea { resize: vertical; }
 }
 .toast.show { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
 .toast button { background: none; border: none; color: var(--primary); font-weight: 700; cursor: pointer; }
+
+.login a { color: var(--primary); font-weight: 600; }
+
+[hidden] { display: none !important; }
