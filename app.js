@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=21';
+import * as sync from './sync.js?v=22';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -997,6 +997,92 @@ function badDetailHtml(it) {
     ${reductionHtml(it)}`;
 }
 
+/* ---------- Gráfico de gastos por mês ---------- */
+let mcRange = 6, mcItem = 'todos', mcSel = null;
+const monthName = (t, opt) => new Date(t).toLocaleDateString('pt-BR', opt).replace('.', '');
+function niceMax(v) {
+  if (v <= 0) return 100;
+  const p = 10 ** Math.floor(Math.log10(v)), f = v / p;
+  return [1, 2, 2.5, 5, 10].find(x => x >= f) * p;
+}
+function monthlySpend(ids, n) {
+  const now = new Date(), out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const a = new Date(now.getFullYear(), now.getMonth() - i, 1).getTime();
+    const b = new Date(now.getFullYear(), now.getMonth() - i + 1, 1).getTime();
+    const per = ids.map(id => ({ id, v: itemSpend(id, a, b).cost })).filter(x => x.v > 0).sort((x, y) => y.v - x.v);
+    out.push({ a, total: per.reduce((s, x) => s + x.v, 0), per, partial: i === 0 });
+  }
+  return out;
+}
+function renderSpendChart() {
+  const box = $('#spend-chart'); if (!box) return;
+  const spenders = badItems().filter(i => impactOf(i) === 'dinheiro' || logsOf(i.id).some(l => l.cost > 0));
+  if (mcItem !== 'todos' && !spenders.some(i => i.id === mcItem)) mcItem = 'todos';
+  const ids = mcItem === 'todos' ? spenders.map(i => i.id) : [mcItem];
+  const one = mcItem !== 'todos' ? item(mcItem) : null;
+  const data = monthlySpend(ids, mcRange);
+  if (mcSel == null || mcSel >= data.length) mcSel = data.length - 1;
+  const max = niceMax(Math.max(...data.map(d => d.total)));
+  const done = data.filter(d => !d.partial && d.total > 0);
+  const avg = done.length >= 2 ? done.reduce((s, d) => s + d.total, 0) / done.length : 0;
+  const peak = data.reduce((m, d, i) => (d.total > data[m].total ? i : m), 0);
+  const any = data.some(d => d.total > 0);
+  const short = t => monthName(t, { month: 'short' });
+  const pct = v => (v / max * 100).toFixed(2);
+
+  box.innerHTML = `
+    <h2>📊 Gastos por mês</h2>
+    <div class="mc-filters">
+      ${[6, 12].map(n => `<button type="button" class="chip ${mcRange === n ? 'active' : ''}" data-range="${n}">${n} meses</button>`).join('')}
+      ${spenders.length > 1 ? `<select id="mc-item" aria-label="Card">
+        <option value="todos">Todos os vícios</option>
+        ${spenders.map(i => `<option value="${i.id}" ${mcItem === i.id ? 'selected' : ''}>${esc(i.emoji)} ${esc(i.name)}</option>`).join('')}
+      </select>` : ''}
+    </div>
+    ${!any ? '<p class="muted">Ainda não há gastos registrados nesses meses. Toque em <b>+R$</b> num vício quando gastar e o gráfico aparece aqui.</p>' : `
+    <div class="mchart" role="group" aria-label="Gastos por mês${one ? ' com ' + esc(one.name) : ''}" style="--bar:${one ? cardColor(one) : 'var(--primary)'}">
+      <div class="mgrid">
+        <div style="top:0"><span>${money(max)}</span></div>
+        <div style="top:50%"><span>${money(max / 2)}</span></div>
+        <div class="base" style="top:100%"><span>R$ 0</span></div>
+        ${avg ? `<div class="avg" style="top:${100 - pct(avg)}%"><span>média ${money(avg)}</span></div>` : ''}
+      </div>
+      <div class="mbars">${data.map((d, i) => `
+        <button type="button" class="mcol ${d.partial ? 'partial' : ''} ${i === mcSel ? 'sel' : ''}" data-m="${i}"
+          aria-label="${monthName(d.a, { month: 'long', year: 'numeric' })}: ${brl(d.total)}${d.partial ? ' (mês em andamento)' : ''}">
+          <span class="bar" style="height:${d.total ? `max(3px, calc((100% - 22px) * ${pct(d.total) / 100}))` : '0'}">
+            ${(i === peak && d.total) || (i === mcSel && d.total) ? `<span class="val">${money(d.total)}</span>` : ''}
+          </span>
+          <span class="lbl">${short(d.a)}</span>
+        </button>`).join('')}
+      </div>
+    </div>
+    <div class="mdetail" id="mc-detail"></div>
+    <details class="mtable"><summary>Ver em tabela</summary><table>
+      ${data.slice().reverse().map(d => `<tr><td>${monthName(d.a, { month: 'long', year: 'numeric' })}${d.partial ? ' (até hoje)' : ''}</td><td>${brl(d.total)}</td></tr>`).join('')}
+    </table></details>`}`;
+
+  $$('[data-range]', box).forEach(b => b.onclick = () => { mcRange = +b.dataset.range; mcSel = null; renderSpendChart(); });
+  const sel = $('#mc-item', box); if (sel) sel.onchange = () => { mcItem = sel.value; renderSpendChart(); };
+  $$('.mcol', box).forEach(b => b.onclick = () => { mcSel = +b.dataset.m; renderSpendChart(); });
+  if (!any) return;
+
+  const d = data[mcSel], prev = data[mcSel - 1];
+  let cmp = '';
+  if (d.partial) cmp = `Mês em andamento · ${new Date().getDate()} dia${new Date().getDate() === 1 ? '' : 's'}`;
+  if (prev && prev.total > 0 && !d.partial) {
+    const ch = (d.total - prev.total) / prev.total * 100;
+    cmp = Math.abs(ch) < 1 ? `Igual a ${monthName(prev.a, { month: 'long' })}` : `${ch > 0 ? '▲' : '▼'} ${num(Math.round(Math.abs(ch)))}% ${ch > 0 ? 'a mais' : 'a menos'} que ${monthName(prev.a, { month: 'long' })}`;
+  }
+  $('#mc-detail').innerHTML = `
+    <div class="head"><span>${monthName(d.a, { month: 'long', year: 'numeric' })}</span><b>${brl(d.total)}</b></div>
+    ${cmp ? `<p class="cmp">${cmp}</p>` : ''}
+    ${!one && d.per.length ? d.per.map(x => { const it = item(x.id); return `
+      <div class="row" style="--k:${cardColor(it)}"><span class="dot"></span><span>${esc(it.emoji)} ${esc(it.name)}</span><b>${brl(x.v)}</b></div>`; }).join('') : ''}
+    ${!d.total ? '<p class="muted small" style="margin:4px 0 0">Nenhum gasto registrado neste mês.</p>' : ''}`;
+}
+
 /** Topo do Resumo: previsão por tipo de impacto + simulador livre. */
 function renderForecast() {
   const bad = badItems();
@@ -1035,6 +1121,7 @@ function renderForecast() {
         <div class="log-row"><span>${esc(i.emoji)} ${esc(i.name)} <small class="muted">${IMPACTS[impactOf(i)].icon} ${HARM_FACES[i.health] || ''}</small></span>
         <span><b>${vezes(c)}</b> no mês${logsOf(i.id).length ? ` · ${s} dia${s === 1 ? '' : 's'} sem` : ''}</span></div>`; }).join('')}
     </div>` : ''}
+    ${bad.length ? '<div class="panel" id="spend-chart"></div>' : ''}
     ${bad.length ? moodPanelHtml() : ''}
     ${bad.length ? `<div class="panel"><h2>⚡ Gatilhos das recaídas</h2>${triggersHtml(state.logs.filter(l => bad.some(i => i.id === l.itemId)))}</div>` : ''}
     <div class="panel">
@@ -1045,6 +1132,7 @@ function renderForecast() {
     </div>`;
   const upd = () => { $('#sim-result').innerHTML = impactHtml(parseFloat($('#sim-week').value) || 0, 0); };
   $('#sim-week').oninput = upd; upd();
+  renderSpendChart();
 }
 
 /* ================= Metas com recompensa ================= */

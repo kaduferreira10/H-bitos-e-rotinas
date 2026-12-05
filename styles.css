@@ -395,3 +395,35 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
   box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700; }
 .swatch.auto { background: conic-gradient(var(--vicio), var(--habito_ruim), var(--habito), var(--rotina), var(--vicio)); }
 .swatch.on { border-color: var(--text); }
+
+/* Gráfico de gastos por mês */
+.mc-filters { display: flex; gap: 8px; align-items: center; margin: 6px 0 12px; flex-wrap: wrap; }
+.mc-filters .chip { padding: 6px 12px; font-size: 13px; }
+.mc-filters select { flex: 1; min-width: 140px; padding: 7px 10px; font-size: 14px; }
+.mchart { position: relative; height: 170px; margin: 4px 0 0 44px; }
+.mgrid { position: absolute; inset: 0 0 22px 0; pointer-events: none; }
+.mgrid div { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--muted) 22%, transparent); }
+.mgrid div.base { border-top-color: color-mix(in srgb, var(--muted) 55%, transparent); }
+.mgrid span { position: absolute; right: calc(100% + 6px); top: -8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mgrid .avg { border-top: 1.5px dashed color-mix(in srgb, var(--text) 45%, transparent); }
+.mgrid .avg span { right: 0; left: auto; top: -17px; color: var(--text); font-size: 11px; background: var(--surface); padding: 0 3px; border-radius: 4px; }
+.mbars { position: absolute; inset: 0; display: flex; gap: 2px; }
+.mcol { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; background: none; border: none; padding: 0; cursor: pointer; color: var(--text); font: inherit; }
+.mcol .bar { position: relative; width: min(70%, 30px); min-height: 0; background: var(--bar, var(--primary)); border-radius: 4px 4px 0 0; transition: height .3s; }
+.mcol.partial .bar { background: repeating-linear-gradient(135deg, var(--bar, var(--primary)) 0 5px, color-mix(in srgb, var(--bar, var(--primary)) 55%, var(--surface)) 5px 9px); }
+.mcol .lbl { height: 22px; line-height: 22px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mcol .val { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.mcol.sel .lbl { color: var(--text); font-weight: 700; }
+.mcol.sel .bar { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px color-mix(in srgb, var(--text) 50%, transparent); }
+.mdetail { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--muted) 10%, transparent); }
+.mdetail .head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.mdetail .head b { font-size: 18px; }
+.mdetail .cmp { font-size: 13px; color: var(--muted); margin: 2px 0 6px; }
+.mdetail .row { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 3px 0; }
+.mdetail .row .dot { width: 10px; height: 10px; border-radius: 3px; background: var(--k); flex: none; }
+.mdetail .row span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtable { margin-top: 10px; font-size: 14px; }
+.mtable summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.mtable table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.mtable td { padding: 4px 2px; border-bottom: 1px solid color-mix(in srgb, var(--muted) 15%, transparent); }
+.mtable td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
