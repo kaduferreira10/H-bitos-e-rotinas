@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=17';
+import * as sync from './sync.js?v=18';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -944,7 +944,10 @@ function celebrate(msg) {
 function goalTarget(g) {
   const it = g.itemId && item(g.itemId);
   const what = it ? `${it.emoji} ${it.name}` : 'vícios e hábitos ruins';
-  if (g.type === 'economia') return `Economizar ${brl(g.target)} em ${what}`;
+  if (g.type === 'economia') {
+    const d = goalDaily(g), n = d ? Math.round(g.target / d) : 0;
+    return `${PERIOD_NAMES[n] || (n ? `${n} dias` : '')} sem ${what}`.trim() + ` · ${money(g.target)}`;
+  }
   if (g.type === 'dias_sem') return `${num(g.target)} dias sem ${what}`;
   return `${what} · ${num(g.target)} vezes`;
 }
@@ -962,6 +965,7 @@ function renderGoals() {
         <div style="min-width:0">
           <div class="name">${esc(g.reward)}</div>
           <small class="muted">${GOAL_TYPES[g.type].icon} ${esc(goalTarget(g))}</small>
+          ${g.type === 'economia' && goalDaily(g) ? `<small class="muted goal-avg">Em média: ${money(goalDaily(g))}/dia · ${money(goalDaily(g) * 7)}/semana · ${money(goalDaily(g) * 30)}/mês · ${money(goalDaily(g) * 365)}/ano</small>` : ''}
         </div>
         <b class="goal-pct">${Math.floor(p.pct)}%</b>
       </div>
@@ -1008,19 +1012,28 @@ function fillGoalItems(type, selected) {
   if (selected != null && [...sel.options].some(o => o.value === selected)) sel.value = selected;
 }
 
-function updateGoalForm(prefill) {
-  const type = formGoal.type.value;
-  $('#goal-target-label').firstChild.textContent = GOAL_TYPES[type].ask;
-  $('#goal-baseline-wrap').hidden = type !== 'economia';
-  formGoal.baselineDay.required = type === 'economia';
-  if (prefill && type === 'economia') {
-    const d = suggestedDaily(formGoal.itemId.value || null);
-    formGoal.baselineDay.value = d || '';
-    $('#goal-baseline-hint').textContent = d
-      ? `Sugestão pelos seus cards: ${brl(d)} por dia. Cada dia sem gastar soma isso à meta.`
-      : 'Cada dia sem gastar soma esse valor à meta.';
-  }
+const PERIODS = [7, 30, 90, 365];
+const PERIOD_NAMES = { 7: '1 semana', 30: '1 mês', 90: '3 meses', 365: '1 ano' };
+
+/** Médias a partir do gasto por dia: semana, mês, ano e o valor de cada período. */
+function updateGoalProj() {
+  const d = parseFloat(formGoal.baselineDay.value) || 0;
+  $('#goal-proj').innerHTML = d ? [[d, 'por dia'], [d * 7, 'por semana'], [d * 30, 'por mês'], [d * 365, 'por ano']]
+    .map(([v, l]) => `<div><b>${money(v)}</b><small>${l}</small></div>`).join('') : '';
+  for (const n of PERIODS) $('#gp-' + n).textContent = d ? money(d * n) : '';
 }
+
+function updateGoalForm(prefill) {
+  const type = formGoal.type.value, eco = type === 'economia';
+  $('#goal-target-label').firstChild.textContent = GOAL_TYPES[type].ask;
+  $('#goal-target-label').hidden = eco;
+  formGoal.target.required = !eco;
+  $('#goal-baseline-wrap').hidden = !eco;
+  formGoal.baselineDay.required = eco;
+  if (prefill && eco) formGoal.baselineDay.value = suggestedDaily(formGoal.itemId.value || null) || '';
+  updateGoalProj();
+}
+formGoal.baselineDay.oninput = updateGoalProj;
 
 function openGoal(id) {
   editingGoal = id || null;
@@ -1033,7 +1046,15 @@ function openGoal(id) {
   formGoal.rewardEmoji.value = g.rewardEmoji || '🎁';
   formGoal.startedAt.value = new Date(g.startedAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   updateGoalForm(!id);
-  if (id) { formGoal.baselineDay.value = g.baselineWeek != null ? Math.round(g.baselineWeek / 7 * 100) / 100 : ''; $('#goal-baseline-hint').textContent = 'Cada dia sem gastar soma esse valor à meta.'; }
+  if (id && g.type === 'economia') {
+    const d = g.baselineWeek != null ? Math.round(g.baselineWeek / 7 * 100) / 100 : 0;
+    formGoal.baselineDay.value = d || '';
+    // período mais próximo do valor salvo
+    const days = d ? g.target / d : 30;
+    formGoal.period.value = String(PERIODS.reduce((a, b) => (Math.abs(b - days) < Math.abs(a - days) ? b : a)));
+    formGoal.target.value = '';
+    updateGoalProj();
+  } else if (!id) formGoal.period.value = '30';
   $('#btn-delete-goal').hidden = !id;
   dlgGoal.showModal();
 }
@@ -1048,7 +1069,7 @@ formGoal.onsubmit = e => {
   const start = formGoal.startedAt.value ? new Date(y, m - 1, d).getTime() : Date.now();
   const data = {
     type, itemId: formGoal.itemId.value || null,
-    target: parseFloat(formGoal.target.value) || 0,
+    target: type === 'economia' ? Math.round((parseFloat(formGoal.baselineDay.value) || 0) * +formGoal.period.value * 100) / 100 : parseFloat(formGoal.target.value) || 0,
     baselineWeek: type === 'economia' ? (parseFloat(formGoal.baselineDay.value) || 0) * 7 : null,
     reward: formGoal.reward.value.trim(), rewardEmoji: formGoal.rewardEmoji.value.trim() || '🎁',
     startedAt: start >= startOfDay() ? Date.now() : start,

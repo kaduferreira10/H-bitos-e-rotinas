@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=17">
-  <script src="theme.js?v=17"></script>
+  <link rel="stylesheet" href="styles.css?v=18">
+  <script src="theme.js?v=18"></script>
 </head>
 <body>
   <header class="topbar">
@@ -60,7 +60,7 @@
       <div id="goals" class="list"></div>
       <p class="empty" id="goals-empty" hidden>
         Crie uma meta e escolha uma recompensa para quando chegar lá.<br>
-        Ex.: <em>economizar R$ 300 com cerveja → 👟 tênis novo</em>.
+        Ex.: <em>1 mês sem cerveja → 👟 tênis novo</em>.
       </p>
       <div class="panel" id="achievements" hidden>
         <h2>🏆 Conquistas</h2>
@@ -129,7 +129,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.13</p>
+      <p class="muted center">Hábitos e Rotinas · v0.14</p>
     </section>
   </main>
 
@@ -293,10 +293,17 @@
         <label><input type="radio" name="type" value="vezes"><span>🔥<br>Fazer hábito</span></label>
       </fieldset>
       <label>Card<select name="itemId"></select></label>
-      <label id="goal-target-label">Quanto quer economizar? (R$)<input name="target" type="number" min="0.01" step="any" required inputmode="decimal"></label>
+      <label id="goal-target-label">Quantos dias sem?<input name="target" type="number" min="1" step="any" required inputmode="decimal"></label>
       <div id="goal-baseline-wrap">
-        <label>Quanto você costuma gastar por dia nisso? (R$)<input name="baselineDay" type="number" min="0" step="0.01" inputmode="decimal"></label>
-        <small class="muted" id="goal-baseline-hint"></small>
+        <label>Quanto você gasta por dia nisso, em média? (R$)<input name="baselineDay" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        <div class="goal-proj" id="goal-proj"></div>
+        <fieldset class="goal-types goal-period">
+          <legend>Por quanto tempo sem gastar?</legend>
+          <label><input type="radio" name="period" value="7"><span>1 semana<small id="gp-7"></small></span></label>
+          <label><input type="radio" name="period" value="30" checked><span>1 mês<small id="gp-30"></small></span></label>
+          <label><input type="radio" name="period" value="90"><span>3 meses<small id="gp-90"></small></span></label>
+          <label><input type="radio" name="period" value="365"><span>1 ano<small id="gp-365"></small></span></label>
+        </fieldset>
       </div>
       <div class="row">
         <label class="w-emoji">Ícone<input name="rewardEmoji" maxlength="4" value="🎁"></label>
@@ -340,6 +347,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=17"></script>
+  <script type="module" src="app.js?v=18"></script>
 </body>
 </html>
