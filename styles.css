@@ -295,3 +295,22 @@ textarea { resize: vertical; }
 .banner span { flex: 1; }
 .banner .btn { padding: 8px 12px; }
 .banner-close { background: none; border: none; color: var(--muted); font-size: 16px; cursor: pointer; }
+
+/* Previsão */
+.impact-main { display: grid; }
+.impact-main small, .impact-grid small { color: var(--muted); font-size: 12px; }
+.impact-main b { font-size: 30px; line-height: 1.15; }
+.impact-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+.impact-grid > div { background: var(--surface-2); border-radius: 10px; padding: 8px; display: grid; }
+.impact-grid b { font-size: 15px; }
+.impact-note { font-size: 14px; margin: 8px 0; }
+.impact-time { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--surface-2); }
+.panel.impact, .panel.sim { background: var(--surface); margin: 12px 0; }
+dialog .panel.impact, dialog .panel.sim { padding: 12px; }
+.section-title { font-size: 15px; color: var(--muted); margin: 18px 4px 8px; }
+
+.summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.summary .stat b { font-size: 18px; white-space: nowrap; }
+.impact-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.impact-grid > div { min-width: 0; }
+.impact-grid b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

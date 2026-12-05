@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=12';
+import * as sync from './sync.js?v=13';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -55,8 +55,8 @@ const logCost = l => {
 
 /**
  * Quantidade, dinheiro e tempo de um card num período.
- * Vícios e hábitos ruins: custo e tempo são POR DIA — contam uma vez em cada dia com registro
- * (se algum registro do dia tiver valor informado, vale a soma desses valores naquele dia).
+ * Vícios e hábitos ruins: o card guarda uma estimativa POR SEMANA; cada dia com registro vale
+ * a média de um dia (semana ÷ 7), ou a soma dos valores informados nos registros daquele dia.
  * Hábitos bons e rotinas: custo e tempo são POR VEZ.
  */
 function itemSpend(id, from = 0, to = Infinity) {
@@ -77,8 +77,8 @@ function itemSpend(id, from = 0, to = Infinity) {
     }
   }
   if (isBad(it)) for (const explicit of days.values()) {
-    cost += explicit != null ? explicit : (it.cost || 0);
-    minutes += it.minutes || 0;
+    cost += explicit != null ? explicit : (it.cost || 0) / 7;
+    minutes += (it.minutes || 0) / 7;
   }
   return { qty, cost, minutes, days: days.size };
 }
@@ -138,7 +138,7 @@ function render() {
   if (currentView === 'cards') { renderCards(); renderReminderBanner(); }
   if (currentView === 'metas') renderGoals();
   if (currentView === 'diario') renderReflections();
-  if (currentView === 'resumo') renderStats();
+  if (currentView === 'resumo') { renderForecast(); renderStats(); }
   if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderReminders(); }
 }
 
@@ -149,16 +149,11 @@ function renderCards() {
   const today = startOfDay(), monthAgo = today - 29 * DAY;
 
   // resumo do dia
-  let spentToday = 0, spentMonth = 0, badToday = 0;
-  for (const it of state.items) {
-    const t = itemSpend(it.id, today);
-    spentToday += t.cost; spentMonth += itemSpend(it.id, monthAgo).cost;
-    if (isBad(it)) badToday += t.qty;
-  }
+  const wk = badItems().reduce((s, i) => s + weeklyCost(i), 0), mk = badItems().reduce((s, i) => s + weeklyMin(i), 0);
   $('#today-summary').innerHTML = `
-    <div class="stat"><b>${brl(spentToday)}</b><small>gasto hoje</small></div>
-    <div class="stat"><b>${brl(spentMonth)}</b><small>últimos 30 dias</small></div>
-    <div class="stat"><b>${num(badToday)}</b><small>recaídas hoje</small></div>`;
+    <div class="stat"><b>${money(wk * 52)}</b><small>por ano em vícios</small></div>
+    <div class="stat"><b>${money(wk * 520)}</b><small>em 10 anos</small></div>
+    <div class="stat"><b>${hoursText(mk * 52)}</b><small>do seu tempo por ano</small></div>`;
 
   // filtros
   const opts = [['todos', 'Todos'], ...Object.entries(KINDS).map(([k, v]) => [k, v.plural])];
@@ -174,10 +169,18 @@ function renderCards() {
   $('#cards-empty').hidden = state.items.length > 0;
   if (!state.items.length) $('#presets-empty').innerHTML = presetHtml();
   $('#cards').innerHTML = list.map(it => {
-    const t = sumSince(it.id, today), m = sumSince(it.id, monthAgo), s = streak(it);
-    const streakTxt = isBad(it)
-      ? `<span class="${s > 0 ? 'good' : ''}">🧘 ${s} dia${s === 1 ? '' : 's'} sem</span>`
+    const t = sumSince(it.id, today), m = sumSince(it.id, monthAgo), s = streak(it), bad = isBad(it);
+    const hasLogs = state.logs.some(l => l.itemId === it.id);
+    const streakTxt = bad
+      ? (hasLogs ? `<span class="${s > 0 ? 'good' : ''}">🧘 ${s} dia${s === 1 ? '' : 's'} sem</span>` : '')
       : `<span class="${s > 0 ? 'good' : ''}">🔥 ${s} dia${s === 1 ? '' : 's'} seguidos</span>`;
+    const metaMain = bad
+      ? `${weeklyCost(it) ? `<span>💸 <b>${money(weeklyCost(it) * 52)}</b>/ano</span>` : ''}
+         ${weeklyMin(it) ? `<span>⏳ <b>${hoursText(weeklyMin(it) * 52)}</b>/ano</span>` : ''}
+         ${!weeklyCost(it) && !weeklyMin(it) ? '<span>Toque para informar o gasto semanal</span>' : ''}`
+      : `<span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>
+         ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
+         ${m.minutes ? `<span>⏱️ 30d: <b>${fmtMin(m.minutes)}</b></span>` : ''}`;
     return `
     <article class="card" style="--k: var(--${it.kind})" data-id="${it.id}">
       <div class="card-head">
@@ -189,9 +192,7 @@ function renderCards() {
       </div>
       <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">+1</button>
       <div class="card-meta">
-        <span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>
-        ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
-        ${m.minutes ? `<span>⏱️ 30d: <b>${fmtMin(m.minutes)}</b></span>` : ''}
+        ${metaMain}
         ${streakTxt}
         ${state.goals.filter(g => g.itemId === it.id && !g.claimedAt).map(g => `<span class="goal-chip">🎯 ${esc(g.rewardEmoji || '🎁')} ${Math.floor(goalProgress(g).pct)}%</span>`).join('')}
       </div>
@@ -225,14 +226,14 @@ function quickLog(id) {
 
 /* ---------- Criar / editar card ---------- */
 const PRESETS = [
-  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', unit: 'dose', cost: 40, minutes: 0, health: 4 },
-  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', unit: 'cigarro', cost: 12, minutes: 60, health: 5 },
-  { emoji: '🎰', name: 'Apostas', kind: 'vicio', unit: 'aposta', cost: 50, minutes: 60, health: 3 },
-  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', unit: 'vez', cost: 0, minutes: 180, health: 2 },
-  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', unit: 'partida', cost: 0, minutes: 120, health: 2 },
-  { emoji: '🍔', name: 'Fast food', kind: 'habito_ruim', unit: 'refeição', cost: 35, minutes: 0, health: 3 },
-  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', unit: 'vez', cost: 10, minutes: 0, health: 2 },
-  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', unit: 'compra', cost: 80, minutes: 0, health: 1 },
+  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', unit: 'dose', cost: 150, minutes: 360, health: 4 },
+  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', unit: 'cigarro', cost: 70, minutes: 420, health: 5 },
+  { emoji: '🎰', name: 'Apostas', kind: 'vicio', unit: 'aposta', cost: 200, minutes: 300, health: 3 },
+  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', unit: 'vez', cost: 0, minutes: 1260, health: 2 },
+  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', unit: 'partida', cost: 0, minutes: 600, health: 2 },
+  { emoji: '🍔', name: 'Fast food', kind: 'habito_ruim', unit: 'refeição', cost: 120, minutes: 0, health: 3 },
+  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', unit: 'vez', cost: 40, minutes: 0, health: 2 },
+  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', unit: 'compra', cost: 150, minutes: 0, health: 1 },
   { emoji: '🏃', name: 'Exercício', kind: 'habito', unit: 'treino', cost: 0, minutes: 45, health: 0 },
   { emoji: '📚', name: 'Leitura', kind: 'habito', unit: 'sessão', cost: 0, minutes: 20, health: 0 },
   { emoji: '🥗', name: 'Comer bem', kind: 'habito', unit: 'refeição', cost: 0, minutes: 0, health: 0 },
@@ -251,8 +252,12 @@ formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
 function updateItemForm() {
   const bad = KINDS[formItem.kind.value].bad;
   $('#harm-box').hidden = !bad;
-  $('#cost-label').firstChild.textContent = bad ? 'Gasto por dia (R$)' : 'Custa por vez (R$)';
-  $('#minutes-label').firstChild.textContent = bad ? 'Tempo por dia (min)' : 'Tempo por vez (min)';
+  const wasBad = formItem.dataset.bad === '1';
+  if (wasBad !== bad && formItem.minutes.value) formItem.minutes.value = bad ? Math.round(formItem.minutes.value / 60 * 2) / 2 : Math.round(formItem.minutes.value * 60);
+  formItem.dataset.bad = bad ? '1' : '0';
+  $('#cost-label').firstChild.textContent = bad ? 'Gasto por semana (R$)' : 'Custa por vez (R$)';
+  $('#minutes-label').firstChild.textContent = bad ? 'Horas por semana' : 'Tempo por vez (min)';
+  formItem.minutes.step = bad ? '0.5' : '1';
   $('#per-day-hint').hidden = !bad;
   $('#why-label').firstChild.textContent = bad ? 'Por que quer mudar? ' : 'Por que isso é importante? ';
 }
@@ -263,7 +268,8 @@ function fillItemForm(it) {
   f.emoji.value = it.emoji || '⭐'; f.name.value = it.name || '';
   f.kind.value = it.kind; f.unit.value = it.unit || 'vez';
   f.cost.value = it.cost > 0 ? it.cost : '';
-  f.minutes.value = it.minutes > 0 ? it.minutes : '';
+  f.dataset.bad = KINDS[it.kind].bad ? '1' : '0';
+  f.minutes.value = it.minutes > 0 ? (KINDS[it.kind].bad ? Math.round(it.minutes / 60 * 2) / 2 : it.minutes) : '';
   f.health.value = String(it.health > 0 ? it.health : 3);
   f.why.value = it.why || '';
   f.level.value = it.level || 3; $('#level-out').value = f.level.value;
@@ -298,14 +304,14 @@ formItem.onsubmit = e => {
     emoji: f.emoji.value.trim() || '⭐', name: f.name.value.trim(), kind,
     level: +f.level.value, goal: bad ? 'reduzir' : 'aumentar', unit: f.unit.value.trim() || 'vez',
     cost: parseFloat(f.cost.value) || 0,
-    minutes: parseFloat(f.minutes.value) || 0,
+    minutes: (parseFloat(f.minutes.value) || 0) * (bad ? 60 : 1),
     health: bad ? +f.health.value : 0,
     limit: null, why: f.why.value.trim(),
   };
   if (editingId) Object.assign(item(editingId), data);
   else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
   save(); render();
-  if (!editingId) toast(`${data.emoji} ${data.name} criado! Toque em +1 sempre que acontecer.`);
+  if (!editingId) toast(bad ? `${data.emoji} ${data.name} criado! Toque nele para ver a previsão.` : `${data.emoji} ${data.name} criado! Toque em +1 sempre que fizer.`);
 };
 
 $('#btn-delete-item').onclick = () => {
@@ -327,7 +333,7 @@ function openLog(id) {
   $('#dlg-log-title').textContent = `${it.emoji} Registrar · ${it.name}`;
   formLog.qty.value = 1;
   formLog.cost.value = '';
-  formLog.cost.placeholder = !it.cost ? '0,00' : isBad(it) ? `vazio = R$ ${it.cost.toFixed(2)}/dia` : `${it.cost.toFixed(2)} por ${it.unit}`;
+  formLog.cost.placeholder = !it.cost ? '0,00' : isBad(it) ? `vazio = R$ ${(it.cost / 7).toFixed(2)} (média do dia)` : `${it.cost.toFixed(2)} por ${it.unit}`;
   formLog.ts.value = toLocalInput(Date.now());
   formLog.note.value = '';
   dlgLog.showModal();
@@ -374,17 +380,25 @@ function openDetail(id) {
       <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
       <p class="muted"><span class="badge">${KINDS[it.kind].label}</span>${healthTxt ? ' · ' + healthTxt : ''}</p>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
-      <div class="kpis">
+      ${isBad(it) ? `
+      <div class="panel impact">
+        <h3>📈 Previsão</h3>
+        <p class="muted">Gastando ${weeklyCost(it) ? money(weeklyCost(it)) : ''}${weeklyCost(it) && weeklyMin(it) ? ' e ' : ''}${weeklyMin(it) ? hoursText(weeklyMin(it)) : ''} por semana:</p>
+        ${impactHtml(weeklyCost(it), weeklyMin(it))}
+      </div>
+      ${reductionHtml(it)}` : ''}
+      <div class="kpis" ${isBad(it) && !state.logs.some(l => l.itemId === id) ? 'hidden' : ''}>
         <div class="stat"><b>${num(w.qty)}</b><small>${esc(it.unit)} em 7 dias</small></div>
         <div class="stat"><b>${num(m.qty)}</b><small>${esc(it.unit)} em 30 dias</small></div>
-        ${it.cost || all.cost ? `
+        ${!isBad(it) && (it.cost || all.cost) ? `
         <div class="stat"><b>${brl(m.cost)}</b><small>gasto em 30 dias</small></div>
         <div class="stat"><b>${brl(perYear)}</b><small>projeção em 1 ano</small></div>` : ''}
-        ${it.minutes ? `
+        ${!isBad(it) && it.minutes ? `
         <div class="stat"><b>${fmtMin(m.minutes)}</b><small>de tempo em 30 dias</small></div>
         <div class="stat"><b>${fmtMin(days >= 7 ? all.minutes / days * 365 : m.minutes / 30 * 365)}</b><small>projeção em 1 ano</small></div>` : ''}
       </div>
-      <h3>Últimos 14 dias</h3>
+      <h3>${isBad(it) ? 'Registros (opcional)' : 'Últimos 14 dias'}</h3>
+      <p class="muted small" ${isBad(it) ? '' : 'hidden'}>Não precisa registrar: a previsão usa o seu gasto semanal. Se quiser, registre recaídas para ver seus dias sem.</p>
       <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
       <div class="bars-labels">${labels.map(l => `<span>${l}</span>`).join('')}</div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
@@ -399,6 +413,7 @@ function openDetail(id) {
       </div>
     </div>`;
   $('#btn-log-detail').onclick = () => openLog(id);
+  if (isBad(it)) bindReduction(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
     const log = state.logs.find(l => l.id === b.dataset.delLog);
     state.logs = state.logs.filter(l => l !== log); save(); render(); openDetail(id);
@@ -485,20 +500,6 @@ function renderStats() {
 
   $('#stats').innerHTML = `
     <div class="panel">
-      <h2>💸 Financeiro</h2>
-      <div class="big-number">${brl(badCost)}</div>
-      <p class="muted">gastos com vícios e hábitos ruins em ${period} dias — ritmo de <b>${brl(badCost / period * 365)}</b> por ano.
-      ${totalCost !== badCost ? `<br>Total geral (inclui hábitos bons): ${brl(totalCost)}.` : ''}</p>
-      ${bar(rows, 'cost', brl)}
-    </div>
-    ${badMin || rows.some(r => r.it.minutes) ? `
-    <div class="panel">
-      <h2>⏱️ Tempo</h2>
-      <div class="big-number">${fmtMin(badMin)}</div>
-      <p class="muted">gastos com vícios e hábitos ruins em ${period} dias — ritmo de <b>${fmtMin(badMin / period * 365)}</b> por ano.</p>
-      ${bar(rows.filter(r => isBad(r.it)), 'minutes', fmtMin)}
-    </div>` : ''}
-    <div class="panel">
       <h2>🔋 Energia e saúde</h2>
       <div class="big-number">${num(harmTotal)} <small class="muted">pontos de desgaste</small></div>
       <p class="muted">Sobe a cada vez que você registra algo que te faz mal (e mais ainda quando faz muito mal). Quanto menor, melhor.</p>
@@ -513,6 +514,127 @@ function renderStats() {
       <h2>📓 Reflexões</h2>
       <p>${refl.length} reflexão(ões) no período${avgMood ? ` · humor médio ${MOODS[Math.round(avgMood)]} (${num(avgMood)}/5)` : ''}.</p>
     </div>`;
+}
+
+/* ================= Previsão de impacto ================= */
+// Vícios e hábitos ruins: o card guarda uma ESTIMATIVA semanal (R$ e minutos).
+const INVEST_RATE = 0.10; // rendimento anual usado no "se investisse"
+const AWAKE_HOURS = 16;   // um "dia acordado"
+const EQUIVALENTS = [
+  { emoji: '🍕', name: 'pizzas', one: 'pizza', price: 60 },
+  { emoji: '👟', name: 'tênis novos', one: 'tênis novo', price: 400 },
+  { emoji: '✈️', name: 'viagens de fim de semana', one: 'viagem de fim de semana', price: 1500 },
+  { emoji: '📱', name: 'celulares novos', one: 'celular novo', price: 3000 },
+  { emoji: '🏖️', name: 'férias em família', one: 'férias em família', price: 8000 },
+  { emoji: '🚗', name: 'carros populares', one: 'carro popular', price: 70000 },
+];
+
+/** Dinheiro compacto para valores grandes: R$ 650, R$ 7.800, R$ 78 mil, R$ 1,2 mi */
+function money(v) {
+  v = v || 0;
+  if (v >= 1e6) return `R$ ${(v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
+  if (v >= 1e4) return `R$ ${(v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: v >= 1e5 ? 0 : 1 })} mil`;
+  if (v >= 100) return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+  return brl(v);
+}
+const badItems = () => state.items.filter(isBad);
+const weeklyCost = it => (it && isBad(it) ? it.cost || 0 : 0);
+const weeklyMin = it => (it && isBad(it) ? it.minutes || 0 : 0);
+
+/** Valor futuro de aportes mensais (juros compostos). */
+function invested(weekly, years) {
+  const rm = Math.pow(1 + INVEST_RATE, 1 / 12) - 1, monthly = weekly * 52 / 12, n = years * 12;
+  return monthly * ((Math.pow(1 + rm, n) - 1) / rm);
+}
+
+function equivalentsText(value) {
+  const opts = EQUIVALENTS.map(e => ({ ...e, n: Math.floor(value / e.price) })).filter(e => e.n >= 1);
+  const pick = opts.filter(e => e.n <= 60).slice(-2);
+  return (pick.length ? pick : opts.slice(-1)).map(e => `${e.emoji} ${num(e.n)} ${e.n === 1 ? e.one : e.name}`).join(' · ');
+}
+
+const hoursText = min => {
+  const h = min / 60;
+  return h >= 100 ? `${num(Math.round(h))} h` : fmtMin(min);
+};
+
+/** Bloco com o impacto de um gasto semanal (dinheiro e tempo). */
+function impactHtml(weekly, minutes) {
+  if (!weekly && !minutes) return '<p class="muted">Informe quanto vai nisso por semana para ver a previsão.</p>';
+  const year = weekly * 52, minYear = minutes * 52;
+  return `
+    ${weekly ? `
+    <div class="impact-money">
+      <div class="impact-main"><small>Por ano</small><b>${money(year)}</b></div>
+      <div class="impact-grid">
+        <div><small>por mês</small><b>${money(year / 12)}</b></div>
+        <div><small>em 5 anos</small><b>${money(year * 5)}</b></div>
+        <div><small>em 10 anos</small><b>${money(year * 10)}</b></div>
+      </div>
+      <p class="impact-note">📈 Se esse dinheiro fosse investido (≈${INVEST_RATE * 100}% ao ano), em 10 anos você teria <b>${money(invested(weekly, 10))}</b>.</p>
+      ${equivalentsText(year) ? `<p class="impact-note">Por ano, isso dá ${equivalentsText(year)}.</p>` : ''}
+    </div>` : ''}
+    ${minutes ? `
+    <div class="impact-time">
+      <div class="impact-main"><small>Tempo por ano</small><b>${hoursText(minYear)}</b></div>
+      <p class="impact-note">⏳ São <b>${num(minYear / 60 / AWAKE_HOURS)} dias acordado</b> por ano — <b>${num(minYear * 10 / 60 / AWAKE_HOURS)} dias</b> em 10 anos.</p>
+    </div>` : ''}`;
+}
+
+/** Simulador "e se eu reduzisse?" dentro dos detalhes do card. */
+function reductionHtml(it) {
+  const w = weeklyCost(it), m = weeklyMin(it);
+  if (!w && !m) return '';
+  return `
+    <div class="panel sim">
+      <h3>🔮 E se eu reduzisse?</h3>
+      <label><span>Reduzir em <b id="red-out">50</b>%</span>
+        <input type="range" id="red-range" min="0" max="100" step="5" value="50">
+      </label>
+      <p id="red-result" class="impact-note"></p>
+    </div>`;
+}
+function bindReduction(it) {
+  const r = $('#red-range'); if (!r) return;
+  const upd = () => {
+    const p = +r.value / 100, w = weeklyCost(it) * p, m = weeklyMin(it) * p;
+    $('#red-out').textContent = r.value;
+    $('#red-result').innerHTML = p === 0 ? 'Arraste para simular.' : [
+      w ? `💸 Você economizaria <b>${money(w * 52)}</b> por ano (${money(invested(w, 10))} em 10 anos, investindo).` : '',
+      m ? `⏳ Ganharia <b>${hoursText(m * 52)}</b> livres por ano.` : '',
+    ].filter(Boolean).join('<br>');
+  };
+  r.oninput = upd; upd();
+}
+
+/** Topo do Resumo: previsão total + simulador livre. */
+function renderForecast() {
+  const bad = badItems();
+  const w = bad.reduce((s, i) => s + weeklyCost(i), 0), m = bad.reduce((s, i) => s + weeklyMin(i), 0);
+  const ranked = bad.filter(i => weeklyCost(i) || weeklyMin(i)).sort((a, b) => weeklyCost(b) - weeklyCost(a) || weeklyMin(b) - weeklyMin(a));
+  const maxW = Math.max(1e-9, ...ranked.map(weeklyCost));
+  $('#forecast').innerHTML = `
+    <div class="panel">
+      <h2>📈 Previsão dos seus vícios</h2>
+      ${bad.length ? `<p class="muted">Com base no que você informou em cada card (${money(w)} e ${hoursText(m)} por semana).</p>
+      ${impactHtml(w, m)}
+      ${ranked.map(i => `
+        <div class="rank-row" style="--k: var(--${i.kind})">
+          <span>${esc(i.emoji)}</span><span>${esc(i.name)}</span><b>${weeklyCost(i) ? money(weeklyCost(i) * 52) + '/ano' : hoursText(weeklyMin(i) * 52) + '/ano'}</b>
+          <div class="meter"><i style="width:${weeklyCost(i) / maxW * 100}%"></i></div>
+        </div>`).join('')}` : '<p class="muted">Crie um card de vício ou hábito ruim para ver a previsão.</p>'}
+    </div>
+    <div class="panel">
+      <h2>🧮 Simulador</h2>
+      <p class="muted">Quanto eu gastaria se fosse <b>X</b> toda semana?</p>
+      <div class="row">
+        <label class="grow">Gasto por semana (R$)<input id="sim-week" type="number" min="0" step="1" inputmode="decimal" value="${w ? Math.round(w) : 100}"></label>
+        <label class="grow">Horas por semana<input id="sim-hours" type="number" min="0" step="0.5" inputmode="decimal" value="${m ? Math.round(m / 60 * 2) / 2 : 0}"></label>
+      </div>
+      <div id="sim-result"></div>
+    </div>`;
+  const upd = () => { $('#sim-result').innerHTML = impactHtml(parseFloat($('#sim-week').value) || 0, (parseFloat($('#sim-hours').value) || 0) * 60); };
+  $('#sim-week').oninput = upd; $('#sim-hours').oninput = upd; upd();
 }
 
 /* ================= Metas com recompensa ================= */
@@ -530,6 +652,8 @@ function spentBetween(itemId, from, to = Infinity) {
 
 /** Gasto médio semanal dos últimos 30 dias (base para metas de economia). */
 function suggestedWeekly(itemId) {
+  const est = (itemId ? [item(itemId)] : badItems()).reduce((s, i) => s + weeklyCost(i), 0);
+  if (est) return Math.round(est * 100) / 100;
   const since = startOfDay() - 30 * DAY;
   const first = Math.min(...state.items.filter(i => !itemId || i.id === itemId).map(i => i.createdAt), Date.now());
   const days = Math.max(7, (Date.now() - Math.max(since, first)) / DAY);
@@ -663,7 +787,7 @@ function updateGoalForm(prefill) {
     const w = suggestedWeekly(formGoal.itemId.value || null);
     formGoal.baselineWeek.value = w || '';
     $('#goal-baseline-hint').textContent = w
-      ? `Sugestão com base nos seus registros dos últimos 30 dias: ${brl(w)} por semana.`
+      ? `Sugestão com base no gasto semanal dos seus cards: ${brl(w)} por semana.`
       : 'Ainda não há registros de gasto. Informe quanto você costuma gastar por semana.';
   }
 }
