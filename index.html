@@ -9,9 +9,9 @@
   <title>Hábitos e Rotinas</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=10">
-  <script src="theme.js?v=10"></script>
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css?v=11">
+  <script src="theme.js?v=11"></script>
 </head>
 <body>
   <header class="topbar">
@@ -39,6 +39,11 @@
 
     <!-- CARDS -->
     <section id="view-cards" class="view active">
+      <div class="banner" id="reminder-banner" hidden>
+        <span>🔔 Quer um lembrete diário para não esquecer de registrar?</span>
+        <button class="btn primary" id="reminder-banner-go">Ativar</button>
+        <button class="banner-close" id="reminder-banner-close" aria-label="Fechar">✕</button>
+      </div>
       <div class="summary" id="today-summary"></div>
       <div class="filters" id="filters"></div>
       <div id="cards" class="cards"></div>
@@ -83,6 +88,19 @@
 
     <!-- AJUSTES -->
     <section id="view-ajustes" class="view">
+      <div class="panel" id="panel-reminders">
+        <h2>🔔 Lembretes diários</h2>
+        <p class="muted" id="reminders-login">Entre na sua conta para usar lembretes.</p>
+        <div id="reminders-body" hidden>
+          <p class="push-status" id="push-status"></p>
+          <button class="btn primary block" id="btn-push">🔔 Ativar notificações neste celular</button>
+          <div id="reminders" class="reminders"></div>
+          <p class="muted add-label">Adicionar lembrete:</p>
+          <div class="presets left" id="reminder-presets"></div>
+          <button class="btn block" id="btn-test-push" hidden>Mostrar notificação de teste</button>
+          <p class="muted small">Os lembretes chegam por volta do horário escolhido (podem atrasar alguns minutos).</p>
+        </div>
+      </div>
       <div class="panel">
         <h2>Aparência</h2>
         <h3>Tema</h3>
@@ -108,7 +126,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.6</p>
+      <p class="muted center">Hábitos e Rotinas · v0.7</p>
     </section>
   </main>
 
@@ -272,6 +290,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=10"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>

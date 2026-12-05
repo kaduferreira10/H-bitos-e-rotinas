@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=10';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=11';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -36,6 +36,13 @@ const TABLES = {
     fromRow: r => ({ id: r.id, itemId: r.card_id, type: r.type, target: +r.target, baselineWeek: r.baseline_week == null ? null : +r.baseline_week,
       reward: r.reward, rewardEmoji: r.reward_emoji || '🎁', startedAt: Date.parse(r.started_at), completedAt: ms(r.completed_at), claimedAt: ms(r.claimed_at) }),
   },
+  reminders: {
+    name: 'hab_lembretes',
+    optional: true,
+    // last_sent fica de fora: quem cuida dele é o envio automático
+    toRow: r => ({ id: r.id, hora: r.hora, dias: r.dias, texto: r.texto, ativo: r.ativo, tz: r.tz }),
+    fromRow: r => ({ id: r.id, hora: String(r.hora).slice(0, 5), dias: r.dias || [], texto: r.texto || '', ativo: r.ativo, tz: r.tz }),
+  },
 };
 function iso(t) { return t == null ? null : new Date(t).toISOString(); }
 function ms(t) { return t == null ? null : Date.parse(t); }
@@ -44,15 +51,15 @@ const MIN_PENDING = 'habitos-rotinas:minutes-pending'; // tempo ainda não envia
 let noMinutesColumn = false; // coluna nova: até o SQL ser rodado, o tempo fica só no aparelho
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['items', 'logs', 'reflections', 'goals'];
-const DELETE_ORDER = ['logs', 'reflections', 'goals', 'items'];
+const UPSERT_ORDER = ['items', 'logs', 'reflections', 'goals', 'reminders'];
+const DELETE_ORDER = ['logs', 'reflections', 'goals', 'reminders', 'items'];
 
 let client = null;
 let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
 export let user = null;
 
-const empty = () => ({ items: [], logs: [], reflections: [], goals: [] });
+const empty = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [] });
 const readSnap = () => { try { return JSON.parse(localStorage.getItem(SNAP_KEY)); } catch { return null; } };
 const writeSnap = s => localStorage.setItem(SNAP_KEY, JSON.stringify(s));
 const clone = s => JSON.parse(JSON.stringify(s));
@@ -61,7 +68,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=10');
+    const { createClient } = await import('./vendor/neon.js?v=11');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -195,7 +202,7 @@ async function push() {
     }
     for (const key of skipped) cur[key] = snap[key] || []; // tenta de novo depois
     writeSnap(cur);
-    status('ok', skipped.size ? '☁️ Salvo na nuvem (metas ainda só no aparelho: falta criar a tabela hab_metas)' : '');
+    status('ok', skipped.size ? '☁️ Salvo na nuvem (algumas partes ainda só no aparelho: falta rodar o SQL novo no Neon)' : '');
   } catch (e) {
     status('error', errMsg(e));
     clearTimeout(timer);
@@ -259,4 +266,24 @@ export async function pull() {
     busy = false;
   }
   schedule(0); // envia o que veio só do aparelho
+}
+
+/* ---------- Notificações (lembretes) ---------- */
+export async function getPushKey() {
+  const c = await getClient();
+  const { data, error } = await c.from('hab_push_chave').select('public_key').limit(1);
+  if (error) {
+    if (isMissing(error)) throw new Error('Falta rodar o SQL dos lembretes no Neon.');
+    throw new Error(errMsg(error));
+  }
+  return data?.[0]?.public_key || null;
+}
+export async function savePushSubscription(sub) {
+  const c = await getClient();
+  const { error } = await c.from('hab_push_inscricoes').upsert({ endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth });
+  if (error) throw new Error(errMsg(error));
+}
+export async function removePushSubscription(endpoint) {
+  const c = await getClient();
+  await c.from('hab_push_inscricoes').delete().eq('endpoint', endpoint);
 }

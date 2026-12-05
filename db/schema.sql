@@ -76,3 +76,38 @@ grant select, insert, update, delete on public.hab_metas to authenticated;
 
 -- v0.5: tempo gasto por vez (minutos)
 alter table public.hab_cards add column if not exists minutes numeric not null default 0;
+
+-- v0.7: lembretes diários (notificações)
+create table if not exists public.hab_lembretes (
+  id        text primary key,
+  user_id   text not null default (auth.user_id()),
+  hora      time not null,
+  dias      int[] not null default '{0,1,2,3,4,5,6}',
+  texto     text,
+  ativo     boolean not null default true,
+  tz        text not null default 'America/Sao_Paulo',
+  last_sent date
+);
+create table if not exists public.hab_push_inscricoes (
+  endpoint   text primary key,
+  user_id    text not null default (auth.user_id()),
+  p256dh     text not null,
+  auth       text not null,
+  created_at timestamptz not null default now()
+);
+-- chaves de envio: criadas pelo envio automático; o app só enxerga a pública (pela view)
+create table if not exists public.hab_push_config (
+  id          int primary key check (id = 1),
+  public_key  text not null,
+  private_key text not null
+);
+alter table public.hab_lembretes       enable row level security;
+alter table public.hab_push_inscricoes enable row level security;
+alter table public.hab_push_config     enable row level security;
+drop policy if exists dono on public.hab_lembretes;
+drop policy if exists dono on public.hab_push_inscricoes;
+create policy dono on public.hab_lembretes       for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
+create policy dono on public.hab_push_inscricoes for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
+grant select, insert, update, delete on public.hab_lembretes, public.hab_push_inscricoes to authenticated;
+create or replace view public.hab_push_chave as select public_key from public.hab_push_config;
+grant select on public.hab_push_chave to authenticated;

@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=10';
+import * as sync from './sync.js?v=11';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -17,9 +17,9 @@ let state = load();
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [] };
+    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [] };
   } catch (_) { /* dados corrompidos: começa vazio */ }
-  return { items: [], logs: [], reflections: [], goals: [] };
+  return { items: [], logs: [], reflections: [], goals: [], reminders: [] };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); sync.schedule(); }
 let checkingGoals = false;
@@ -104,11 +104,11 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 
 function render() {
   afterChange();
-  if (currentView === 'cards') renderCards();
+  if (currentView === 'cards') { renderCards(); renderReminderBanner(); }
   if (currentView === 'metas') renderGoals();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') renderStats();
-  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); }
+  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderReminders(); }
 }
 
 /* ================= Cards ================= */
@@ -688,6 +688,161 @@ $('#btn-delete-goal').onclick = () => {
   save(); dlgGoal.close(); render();
 };
 
+/* ================= Lembretes diários ================= */
+const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const REMINDER_PRESETS = [
+  { label: '🌙 Registro da noite', hora: '21:00', texto: 'Como foi seu dia? Toque para registrar seus hábitos ✍️' },
+  { label: '☀️ Rotina da manhã', hora: '07:30', texto: 'Bom dia! Hora da sua rotina da manhã ☀️' },
+  { label: '💧 Beber água', hora: '15:00', texto: 'Já bebeu água hoje? 💧' },
+  { label: '✏️ Personalizado', hora: '12:00', texto: '' },
+];
+const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const reminder = id => state.reminders.find(r => r.id === id);
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+const bytesToB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function pushState() {
+  if (!pushSupported) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  return sub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+
+/** Pede permissão, inscreve este aparelho e salva a inscrição no banco. */
+async function enablePush() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Permissão de notificação negada.');
+  const key = await sync.getPushKey();
+  if (!key) throw new Error('O envio de lembretes ainda está sendo preparado. Tente de novo em alguns minutos.');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options?.applicationServerKey && bytesToB64(sub.options.applicationServerKey) !== key) {
+    await sub.unsubscribe(); sub = null; // chave de envio mudou
+  }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  await sync.savePushSubscription(sub.toJSON());
+}
+
+async function disablePush() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (sub) { try { await sync.removePushSubscription(sub.endpoint); } catch { /* offline */ } await sub.unsubscribe(); }
+}
+
+/** Mantém a inscrição deste aparelho registrada no banco (chamado ao abrir o app). */
+async function refreshPushSubscription() {
+  if (!pushSupported || !sync.user || Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await sync.savePushSubscription(sub.toJSON());
+  } catch { /* tenta de novo na próxima abertura */ }
+}
+
+function daysText(dias) {
+  if (dias.length === 7) return 'todos os dias';
+  if (dias.length === 5 && [1, 2, 3, 4, 5].every(d => dias.includes(d))) return 'dias de semana';
+  if (dias.length === 2 && dias.includes(0) && dias.includes(6)) return 'fins de semana';
+  if (!dias.length) return 'nenhum dia';
+  return [...dias].sort().map(d => WEEKDAY_NAMES[d]).join(', ');
+}
+
+async function renderReminders() {
+  const box = $('#panel-reminders');
+  if (!box) return;
+  const logged = sync.enabled && sync.user;
+  $('#reminders-login').hidden = !!logged;
+  $('#reminders-body').hidden = !logged;
+  if (!logged) return;
+
+  const st = await pushState();
+  const btn = $('#btn-push'), status = $('#push-status');
+  btn.hidden = st === 'unsupported' || st === 'denied';
+  $('#btn-test-push').hidden = st !== 'on';
+  status.className = 'push-status ' + st;
+  status.textContent = {
+    unsupported: 'Este navegador não recebe notificações. No Android, use o Chrome.',
+    denied: 'As notificações estão bloqueadas. Toque no cadeado ao lado do endereço do site → Permissões → Notificações → Permitir. Depois volte aqui.',
+    on: '✅ Notificações ativadas neste celular.',
+    off: 'Ative para receber os lembretes neste celular, mesmo com o app fechado.',
+  }[st];
+  btn.textContent = st === 'on' ? 'Desativar notificações neste celular' : '🔔 Ativar notificações neste celular';
+  btn.className = 'btn block ' + (st === 'on' ? '' : 'primary');
+
+  const list = [...state.reminders].sort((a, b) => a.hora.localeCompare(b.hora));
+  $('#reminders').innerHTML = list.map(r => `
+    <div class="reminder ${r.ativo ? '' : 'off'}" data-rem="${r.id}">
+      <div class="rem-top">
+        <input type="time" class="rem-time" value="${r.hora}" aria-label="Horário">
+        <span class="muted rem-days-text">${daysText(r.dias)}</span>
+        <label class="switch" aria-label="Ligado"><input type="checkbox" class="rem-on" ${r.ativo ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="days">${WEEKDAYS.map((d, i) => `<button type="button" class="day ${r.dias.includes(i) ? 'on' : ''}" data-day="${i}" aria-label="${WEEKDAY_NAMES[i]}">${d}</button>`).join('')}</div>
+      <div class="rem-bottom">
+        <input class="rem-text" value="${esc(r.texto)}" placeholder="Mensagem do lembrete">
+        <button type="button" class="del" aria-label="Apagar lembrete">🗑️</button>
+      </div>
+    </div>`).join('') || '<p class="muted">Nenhum lembrete ainda. Escolha um abaixo:</p>';
+  $('#reminder-presets').innerHTML = REMINDER_PRESETS.map((p, i) => `<button type="button" class="preset" data-rpreset="${i}">${p.label}</button>`).join('');
+
+  $$('#reminders [data-rem]').forEach(el => {
+    const r = reminder(el.dataset.rem);
+    const commit = () => { save(); renderReminders(); };
+    $('.rem-time', el).onchange = e => { if (e.target.value) { r.hora = e.target.value; commit(); } };
+    $('.rem-on', el).onchange = e => { r.ativo = e.target.checked; commit(); };
+    $('.rem-text', el).onchange = e => { r.texto = e.target.value.trim(); save(); };
+    $$('.day', el).forEach(b => b.onclick = () => {
+      const d = +b.dataset.day;
+      r.dias = r.dias.includes(d) ? r.dias.filter(x => x !== d) : [...r.dias, d].sort();
+      commit();
+    });
+    $('.del', el).onclick = () => {
+      state.reminders = state.reminders.filter(x => x !== r); commit();
+      toast('Lembrete apagado', () => { state.reminders.push(r); commit(); });
+    };
+  });
+  $$('#reminder-presets [data-rpreset]').forEach(b => b.onclick = async () => {
+    const p = REMINDER_PRESETS[+b.dataset.rpreset];
+    state.reminders.push({ id: uid(), hora: p.hora, dias: [0, 1, 2, 3, 4, 5, 6], texto: p.texto, ativo: true, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
+    save(); await renderReminders();
+    if (await pushState() === 'off') toast('Lembrete criado. Agora toque em "Ativar notificações".');
+    else toast(`Lembrete criado para as ${p.hora}.`);
+    if (!p.texto) $('#reminders [data-rem]:last-child .rem-text')?.focus();
+  });
+}
+
+$('#btn-push').onclick = async () => {
+  const b = $('#btn-push'); b.disabled = true;
+  try {
+    if (await pushState() === 'on') { await disablePush(); toast('Notificações desativadas neste celular.'); }
+    else {
+      await enablePush();
+      toast('🔔 Pronto! Você vai receber os lembretes neste celular.');
+      if (!state.reminders.length) $('#reminder-presets [data-rpreset="0"]')?.click();
+    }
+  } catch (e) { alert(e.message || 'Não foi possível ativar as notificações.'); }
+  finally { b.disabled = false; renderReminders(); }
+};
+$('#btn-test-push').onclick = async () => {
+  const reg = await navigator.serviceWorker.ready;
+  reg.showNotification('Hábitos e Rotinas', { body: 'É assim que seus lembretes vão aparecer 🔔', icon: 'icon-192.png', badge: 'badge-96.png', tag: 'teste' });
+};
+
+// convite discreto na tela de cards
+function renderReminderBanner() {
+  const show = sync.enabled && sync.user && pushSupported && state.items.length > 0 &&
+    !state.reminders.length && !localStorage.getItem('habitos-rotinas:banner-lembrete');
+  $('#reminder-banner').hidden = !show;
+}
+$('#reminder-banner-go').onclick = () => { go('ajustes'); $('#panel-reminders').scrollIntoView({ behavior: 'smooth' }); };
+$('#reminder-banner-close').onclick = () => { localStorage.setItem('habitos-rotinas:banner-lembrete', '1'); renderReminderBanner(); };
+
 /* ================= Aparência ================= */
 function renderAppearance() {
   const { THEMES, ACCENTS, read, resolve } = window.Theme;
@@ -722,14 +877,14 @@ $('#input-import').onchange = async e => {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.items)) throw new Error();
     if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || [];
+    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || []; state.reminders = d.reminders || [];
     save(); toast('Backup importado'); go('cards');
   } catch { alert('Arquivo de backup inválido.'); }
   e.target.value = '';
 };
 $('#btn-reset').onclick = () => {
   if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
-  state.items = []; state.logs = []; state.reflections = []; state.goals = []; save(); go('cards');
+  state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; save(); go('cards');
 };
 
 /* ================= Conta / sincronização ================= */
@@ -750,7 +905,7 @@ function renderAccount() {
 const syncHooks = {
   getState: () => state,
   setState: s => {
-    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [] };
+    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [] };
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     render();
   },
@@ -791,7 +946,7 @@ $('#form-login').onsubmit = async e => {
   try {
     const email = f.email.value.trim(), pass = f.password.value;
     if (mode === 'up') await sync.signUp(email, pass); else await sync.signIn(email, pass);
-    f.reset(); setLoginMode('in');
+    f.reset(); setLoginMode('in'); refreshPushSubscription();
     $('#sync-dot').hidden = false;
     go('cards');
   } catch (ex) {
@@ -803,6 +958,7 @@ $('#form-login').onsubmit = async e => {
 $('#btn-sync').onclick = () => sync.pull();
 $('#btn-logout').onclick = async () => {
   if (!confirm('Sair da conta? Os dados continuam salvos na nuvem, mas saem deste aparelho.')) return;
+  try { await disablePush(); } catch { /* sem permissão ou offline */ }
   await sync.signOut();
   go('login');
 };
@@ -812,7 +968,7 @@ $('#btn-logout').onclick = async () => {
   go('cards');
   if (sync.enabled) {
     const u = await sync.init(syncHooks);
-    if (!u) go('login'); else { $('#sync-dot').hidden = false; render(); }
+    if (!u) go('login'); else { $('#sync-dot').hidden = false; render(); refreshPushSubscription(); }
   }
 })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
