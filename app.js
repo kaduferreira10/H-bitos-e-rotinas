@@ -1,4 +1,4 @@
-'use strict';
+import * as sync from './sync.js';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -12,7 +12,7 @@ const KINDS = {
 const GOALS = { parar: 'Parar', reduzir: 'Reduzir', manter: 'Manter', aumentar: 'Fazer mais' };
 const MOODS = ['', '😞', '😕', '😐', '🙂', '😄'];
 
-const state = load();
+let state = load();
 
 function load() {
   try {
@@ -21,7 +21,7 @@ function load() {
   } catch (_) { /* dados corrompidos: começa vazio */ }
   return { items: [], logs: [], reflections: [] };
 }
-function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); sync.schedule(); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ================= Utilidades ================= */
@@ -78,7 +78,7 @@ function toast(msg, undo) {
 }
 
 /* ================= Navegação ================= */
-const TITLES = { cards: 'Meus cards', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
+const TITLES = { login: 'Hábitos e Rotinas', cards: 'Meus cards', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
 let currentView = 'cards';
 function go(view) {
   currentView = view;
@@ -86,6 +86,7 @@ function go(view) {
   $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   $('#screen-title').textContent = TITLES[view];
   $('#fab').hidden = view !== 'cards';
+  $('#tabbar').hidden = view === 'login';
   render();
   window.scrollTo(0, 0);
 }
@@ -95,6 +96,7 @@ function render() {
   if (currentView === 'cards') renderCards();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') renderStats();
+  if (currentView === 'ajustes') renderAccount();
 }
 
 /* ================= Cards ================= */
@@ -426,8 +428,71 @@ $('#btn-reset').onclick = () => {
   state.items = []; state.logs = []; state.reflections = []; save(); go('cards');
 };
 
+/* ================= Conta / sincronização ================= */
+const SYNC_TXT = { ok: '☁️ Tudo salvo na nuvem', sync: '⏳ Sincronizando…', error: '⚠️ ' };
+let syncState = { kind: 'ok', msg: '' };
+
+function renderAccount() {
+  $('#panel-account').hidden = !sync.enabled || !sync.user;
+  if (sync.user) {
+    $('#account-email').textContent = sync.user.email;
+    $('#sync-status').textContent = syncState.kind === 'error'
+      ? SYNC_TXT.error + syncState.msg + ' (tentando de novo em breve)'
+      : (syncState.msg || SYNC_TXT[syncState.kind]);
+    $('#backup-hint').textContent = 'Seus dados estão na nuvem. O backup em arquivo é uma cópia extra opcional.';
+  }
+}
+
+const syncHooks = {
+  getState: () => state,
+  setState: s => {
+    state = { items: s.items, logs: s.logs, reflections: s.reflections };
+    localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    render();
+  },
+  onStatus: (kind, msg = '') => {
+    syncState = { kind, msg };
+    const dot = $('#sync-dot');
+    dot.hidden = !sync.user;
+    dot.className = 'sync-dot ' + kind;
+    dot.title = msg || SYNC_TXT[kind];
+    if (currentView === 'ajustes') renderAccount();
+  },
+};
+
+$('#form-login').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, mode = e.submitter?.value || 'in';
+  const err = $('#login-error');
+  err.hidden = true;
+  $$('button', f).forEach(b => b.disabled = true);
+  try {
+    const email = f.email.value.trim(), pass = f.password.value;
+    if (mode === 'up') await sync.signUp(email, pass); else await sync.signIn(email, pass);
+    f.reset();
+    $('#sync-dot').hidden = false;
+    go('cards');
+  } catch (ex) {
+    err.textContent = ex.message; err.hidden = false;
+  } finally {
+    $$('button', f).forEach(b => b.disabled = false);
+  }
+};
+$('#btn-sync').onclick = () => sync.pull();
+$('#btn-logout').onclick = async () => {
+  if (!confirm('Sair da conta? Os dados continuam salvos na nuvem, mas saem deste aparelho.')) return;
+  await sync.signOut();
+  go('login');
+};
+
 /* ================= Início ================= */
-go('cards');
+(async () => {
+  go('cards');
+  if (sync.enabled) {
+    const u = await sync.init(syncHooks);
+    if (!u) go('login'); else { $('#sync-dot').hidden = false; render(); }
+  }
+})();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

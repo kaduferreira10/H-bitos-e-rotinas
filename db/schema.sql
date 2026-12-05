@@ -1,0 +1,55 @@
+-- Hábitos e Rotinas — cole no SQL Editor do Neon (projeto "Hábitos e rotinas").
+-- Requer Neon Auth e Data API ativados (eles criam a função auth.user_id()).
+
+create table if not exists public.hab_cards (
+  id          text primary key,
+  user_id     text not null default (auth.user_id()),
+  emoji       text,
+  name        text not null,
+  kind        text not null check (kind in ('vicio','habito_ruim','habito','rotina')),
+  level       int  not null default 3 check (level between 1 and 5),
+  goal        text not null default 'reduzir',
+  unit        text not null default 'vez',
+  cost        numeric(12,2) not null default 0,
+  daily_limit numeric,
+  health      int  not null default 0 check (health between 0 and 5),
+  why         text,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.hab_registros (
+  id       text primary key,
+  user_id  text not null default (auth.user_id()),
+  card_id  text not null references public.hab_cards(id) on delete cascade,
+  ts       timestamptz not null default now(),
+  qty      numeric not null default 1,
+  cost     numeric(12,2),
+  note     text
+);
+
+create table if not exists public.hab_reflexoes (
+  id       text primary key,
+  user_id  text not null default (auth.user_id()),
+  card_id  text references public.hab_cards(id) on delete set null,
+  ts       timestamptz not null default now(),
+  mood     int not null default 3 check (mood between 1 and 5),
+  text     text not null
+);
+
+create index if not exists hab_cards_user_idx     on public.hab_cards (user_id);
+create index if not exists hab_registros_user_idx on public.hab_registros (user_id, ts);
+create index if not exists hab_reflexoes_user_idx on public.hab_reflexoes (user_id, ts);
+
+-- Cada pessoa só enxerga e altera os próprios dados.
+alter table public.hab_cards     enable row level security;
+alter table public.hab_registros enable row level security;
+alter table public.hab_reflexoes enable row level security;
+
+drop policy if exists dono on public.hab_cards;
+drop policy if exists dono on public.hab_registros;
+drop policy if exists dono on public.hab_reflexoes;
+create policy dono on public.hab_cards     for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
+create policy dono on public.hab_registros for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
+create policy dono on public.hab_reflexoes for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
+
+grant select, insert, update, delete on public.hab_cards, public.hab_registros, public.hab_reflexoes to authenticated;
