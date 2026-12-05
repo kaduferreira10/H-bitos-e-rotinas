@@ -116,7 +116,7 @@ main { padding: 0 16px; max-width: 640px; margin: 0 auto; }
 /* Tab bar */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--surface); border-top: 1px solid var(--surface-2);
@@ -214,3 +214,24 @@ textarea { resize: vertical; }
   background: var(--ac); box-shadow: 0 0 0 2px var(--surface-2);
 }
 .accent-opt.active { box-shadow: 0 0 0 3px var(--text); }
+
+/* Metas */
+.goal { background: var(--surface); border-radius: var(--radius); padding: 14px; display: grid; gap: 10px; cursor: pointer; border-left: 5px solid var(--k); }
+.goal.done { box-shadow: 0 0 0 2px var(--ok); }
+.goal-head { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+.goal-head .name { font-weight: 600; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-reward { font-size: 32px; line-height: 1; }
+.goal-pct { font-size: 20px; }
+.goal.done .goal-pct { color: var(--ok); }
+.goal-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.meter.big { height: 12px; border-radius: 6px; }
+.meter.big i { background: var(--k); border-radius: 6px; transition: width .4s; }
+.goal.done .meter.big i { background: var(--ok); }
+.goal-chip { color: var(--primary); }
+.goal-types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border: none; padding: 0; margin: 0; }
+.goal-types input { display: none; }
+.goal-types span { display: block; text-align: center; padding: 10px 4px; border-radius: 12px; background: var(--surface); border: 2px solid var(--surface-2); color: var(--text); font-size: 13px; line-height: 1.6; cursor: pointer; }
+.goal-types input:checked + span { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 15%, var(--surface)); }
+.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
+.confetti i { position: absolute; top: -12px; width: 9px; height: 14px; border-radius: 2px; animation: fall 2.6s ease-in forwards; }
+@keyframes fall { to { transform: translateY(105vh) rotate(720deg); opacity: .8; } }

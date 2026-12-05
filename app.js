@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=7';
+import * as sync from './sync.js?v=8';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -17,11 +17,13 @@ let state = load();
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [] };
+    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [] };
   } catch (_) { /* dados corrompidos: começa vazio */ }
-  return { items: [], logs: [], reflections: [] };
+  return { items: [], logs: [], reflections: [], goals: [] };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); sync.schedule(); }
+let checkingGoals = false;
+function afterChange() { if (!checkingGoals) { checkingGoals = true; try { checkGoals(); } finally { checkingGoals = false; } } }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ================= Utilidades ================= */
@@ -78,14 +80,15 @@ function toast(msg, undo) {
 }
 
 /* ================= Navegação ================= */
-const TITLES = { login: 'Hábitos e Rotinas', cards: 'Meus cards', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
+const TITLES = { login: 'Hábitos e Rotinas', cards: 'Meus cards', metas: 'Metas e recompensas', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
 let currentView = 'cards';
 function go(view) {
   currentView = view;
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   $('#screen-title').textContent = TITLES[view];
-  $('#fab').hidden = view !== 'cards';
+  $('#fab').hidden = view !== 'cards' && view !== 'metas';
+  $('#fab').setAttribute('aria-label', view === 'metas' ? 'Nova meta' : 'Novo card');
   $('#tabbar').hidden = view === 'login';
   render();
   window.scrollTo(0, 0);
@@ -93,7 +96,9 @@ function go(view) {
 $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 
 function render() {
+  afterChange();
   if (currentView === 'cards') renderCards();
+  if (currentView === 'metas') renderGoals();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') renderStats();
   if (currentView === 'ajustes') { renderAccount(); renderAppearance(); }
@@ -149,6 +154,7 @@ function renderCards() {
         <span class="${over ? 'over' : ''}">Hoje: <b>${num(t.qty)}</b>${it.limit != null ? ` / ${it.limit}` : ''} ${esc(it.unit)}</span>
         ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
         ${streakTxt}
+        ${state.goals.filter(g => g.itemId === it.id && !g.claimedAt).map(g => `<span class="goal-chip">🎯 ${esc(g.rewardEmoji || '🎁')} ${Math.floor(goalProgress(g).pct)}%</span>`).join('')}
       </div>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
     </article>`;
@@ -172,9 +178,10 @@ function renderCards() {
 function quickLog(id) {
   const it = item(id);
   const log = { id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' };
-  state.logs.push(log); save(); render();
+  state.logs.push(log); save();
   if (navigator.vibrate) navigator.vibrate(15);
   toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); save(); render(); });
+  render(); // depois do aviso, para a comemoração de meta aparecer por cima
 }
 
 /* ---------- Criar / editar card ---------- */
@@ -193,7 +200,7 @@ function openItem(id) {
   $('#btn-delete-item').hidden = !id;
   dlgItem.showModal();
 }
-$('#fab').onclick = () => openItem();
+$('#fab').onclick = () => currentView === 'metas' ? openGoal() : openItem();
 
 formItem.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
@@ -215,6 +222,7 @@ $('#btn-delete-item').onclick = () => {
   state.items = state.items.filter(i => i.id !== editingId);
   state.logs = state.logs.filter(l => l.itemId !== editingId);
   state.reflections.forEach(r => { if (r.itemId === editingId) r.itemId = null; });
+  state.goals = state.goals.filter(g => g.itemId !== editingId);
   save(); dlgItem.close(); render();
 };
 
@@ -241,9 +249,10 @@ formLog.onsubmit = e => {
     cost: formLog.cost.value === '' ? null : parseFloat(formLog.cost.value),
     note: formLog.note.value.trim(),
   });
-  save(); render();
-  if (dlgDetail.open) openDetail(loggingId);
+  save();
   toast('Registrado');
+  render();
+  if (dlgDetail.open) openDetail(loggingId);
 };
 
 /* ---------- Detalhes ---------- */
@@ -403,6 +412,213 @@ function renderStats() {
     </div>`;
 }
 
+/* ================= Metas com recompensa ================= */
+const GOAL_TYPES = {
+  economia: { icon: '💰', label: 'Economizar dinheiro', unit: 'R$', ask: 'Quanto quer economizar? (R$)' },
+  dias_sem: { icon: '🧘', label: 'Ficar dias sem', unit: 'dias', ask: 'Quantos dias sem?' },
+  vezes:    { icon: '🔥', label: 'Fazer um hábito', unit: 'vezes', ask: 'Quantas vezes?' },
+};
+const goal = id => state.goals.find(g => g.id === id);
+
+function spentBetween(itemId, from, to = Infinity) {
+  let s = 0;
+  for (const l of state.logs) {
+    if (l.ts < from || l.ts >= to) continue;
+    const it = item(l.itemId); if (!it) continue;
+    if (itemId ? l.itemId === itemId : isBad(it)) s += logCost(l);
+  }
+  return s;
+}
+
+/** Gasto médio semanal dos últimos 30 dias (base para metas de economia). */
+function suggestedWeekly(itemId) {
+  const since = startOfDay() - 30 * DAY;
+  const first = Math.min(...state.items.filter(i => !itemId || i.id === itemId).map(i => i.createdAt), Date.now());
+  const days = Math.max(7, (Date.now() - Math.max(since, first)) / DAY);
+  return Math.round(spentBetween(itemId, since) / days * 7 * 100) / 100;
+}
+
+/** Progresso atual de uma meta: { value, pct, done, detail, eta } */
+function goalProgress(g) {
+  const now = Date.now(), days = Math.max(0, (now - g.startedAt) / DAY);
+  let value = 0, detail = '', eta = '';
+  if (g.type === 'economia') {
+    const spent = spentBetween(g.itemId, g.startedAt);
+    value = Math.max(0, (g.baselineWeek || 0) / 7 * days - spent);
+    detail = `${brl(value)} de ${brl(g.target)}`;
+    const rate = days >= 1 ? value / days : (g.baselineWeek || 0) / 7;
+    if (value < g.target && rate > 0) eta = `no ritmo atual, faltam ~${Math.ceil((g.target - value) / rate)} dia(s)`;
+    else if (value < g.target) eta = 'gaste menos que o habitual para começar a economizar';
+  } else if (g.type === 'dias_sem') {
+    const last = state.logs.filter(l => l.itemId === g.itemId && l.ts >= g.startedAt).reduce((m, l) => Math.max(m, l.ts), g.startedAt);
+    value = Math.floor((startOfDay() - startOfDay(last)) / DAY);
+    detail = `${value} de ${num(g.target)} dia(s)`;
+    if (last > g.startedAt) eta = `recomeçou em ${new Date(last).toLocaleDateString('pt-BR')}`;
+    if (value < g.target) eta = (eta ? eta + ' · ' : '') + `faltam ${num(g.target - value)} dia(s)`;
+  } else {
+    value = state.logs.filter(l => l.itemId === g.itemId && l.ts >= g.startedAt).reduce((s, l) => s + l.qty, 0);
+    detail = `${num(value)} de ${num(g.target)} vez(es)`;
+    const rate = days >= 1 ? value / days : 0;
+    if (value < g.target && rate > 0) eta = `no ritmo atual, faltam ~${Math.ceil((g.target - value) / rate)} dia(s)`;
+  }
+  const pct = g.target > 0 ? Math.min(100, value / g.target * 100) : 0;
+  return { value, pct, done: value >= g.target, detail, eta };
+}
+
+/** Marca metas recém-concluídas e comemora. */
+function checkGoals() {
+  let changed = false;
+  for (const g of state.goals) {
+    if (g.completedAt) continue;
+    if (goalProgress(g).done) {
+      g.completedAt = Date.now(); changed = true;
+      celebrate(`${g.rewardEmoji || '🎁'} Meta alcançada: ${g.reward}!`);
+    }
+  }
+  if (changed) save();
+}
+
+function celebrate(msg) {
+  if (navigator.vibrate) navigator.vibrate([60, 40, 60, 40, 120]);
+  const c = document.createElement('div');
+  c.className = 'confetti';
+  c.innerHTML = Array.from({ length: 28 }, (_, i) =>
+    `<i style="left:${Math.random() * 100}%;animation-delay:${Math.random() * .6}s;background:hsl(${i * 37},90%,60%)"></i>`).join('');
+  document.body.appendChild(c);
+  setTimeout(() => c.remove(), 3200);
+  toast(msg);
+}
+
+function goalTarget(g) {
+  const it = g.itemId && item(g.itemId);
+  const what = it ? `${it.emoji} ${it.name}` : 'vícios e hábitos ruins';
+  if (g.type === 'economia') return `Economizar ${brl(g.target)} em ${what}`;
+  if (g.type === 'dias_sem') return `${num(g.target)} dias sem ${what}`;
+  return `${what} · ${num(g.target)} vezes`;
+}
+
+function renderGoals() {
+  const active = state.goals.filter(g => !g.claimedAt).sort((a, b) => goalProgress(b).pct - goalProgress(a).pct);
+  const claimed = state.goals.filter(g => g.claimedAt).sort((a, b) => b.claimedAt - a.claimedAt);
+  $('#goals-empty').hidden = state.goals.length > 0;
+  $('#goals').innerHTML = active.map(g => {
+    const p = goalProgress(g), it = g.itemId && item(g.itemId);
+    return `
+    <article class="goal ${p.done ? 'done' : ''}" style="--k: var(--${it ? it.kind : 'vicio'})" data-goal="${g.id}">
+      <div class="goal-head">
+        <span class="goal-reward">${esc(g.rewardEmoji || '🎁')}</span>
+        <div style="min-width:0">
+          <div class="name">${esc(g.reward)}</div>
+          <small class="muted">${GOAL_TYPES[g.type].icon} ${esc(goalTarget(g))}</small>
+        </div>
+        <b class="goal-pct">${Math.floor(p.pct)}%</b>
+      </div>
+      <div class="meter big"><i style="width:${p.pct}%"></i></div>
+      <div class="goal-foot">
+        <span>${p.detail}</span>
+        ${p.done
+          ? `<button class="btn primary" data-claim="${g.id}">🎉 Resgatar recompensa</button>`
+          : `<small class="muted">${esc(p.eta)}</small>`}
+      </div>
+    </article>`;
+  }).join('');
+  $('#achievements').hidden = !claimed.length;
+  $('#achievements-list').innerHTML = claimed.map(g => `
+    <div class="log-row" data-goal="${g.id}">
+      <span>${esc(g.rewardEmoji || '🎁')} <b>${esc(g.reward)}</b><br><small class="muted">${esc(goalTarget(g))} · resgatada em ${new Date(g.claimedAt).toLocaleDateString('pt-BR')}</small></span>
+    </div>`).join('');
+
+  $$('#goals [data-goal]').forEach(el => el.onclick = e => {
+    const claim = e.target.closest('[data-claim]');
+    if (claim) {
+      e.stopPropagation();
+      const g = goal(claim.dataset.claim);
+      g.claimedAt = Date.now(); save(); render();
+      celebrate(`Aproveite: ${g.reward}! Você mereceu.`);
+      return;
+    }
+    openGoal(el.dataset.goal);
+  });
+  $$('#achievements-list [data-goal]').forEach(el => el.onclick = () => openGoal(el.dataset.goal));
+}
+
+/* ---------- Criar / editar meta ---------- */
+const dlgGoal = $('#dlg-goal'), formGoal = $('#form-goal');
+let editingGoal = null;
+
+function fillGoalItems(type, selected) {
+  const sel = formGoal.itemId;
+  const bad = state.items.filter(isBad), good = state.items.filter(i => !isBad(i));
+  const opt = i => `<option value="${i.id}">${esc(i.emoji)} ${esc(i.name)}</option>`;
+  if (type === 'economia') sel.innerHTML = '<option value="">Todos os vícios e hábitos ruins</option>' + bad.map(opt).join('');
+  else if (type === 'dias_sem') sel.innerHTML = bad.map(opt).join('') || '<option value="" disabled>Crie primeiro um card de vício</option>';
+  else sel.innerHTML = good.map(opt).join('') || '<option value="" disabled>Crie primeiro um card de hábito bom ou rotina</option>';
+  if (selected != null && [...sel.options].some(o => o.value === selected)) sel.value = selected;
+}
+
+function updateGoalForm(prefill) {
+  const type = formGoal.type.value;
+  $('#goal-target-label').firstChild.textContent = GOAL_TYPES[type].ask;
+  $('#goal-baseline-wrap').hidden = type !== 'economia';
+  formGoal.baselineWeek.required = type === 'economia';
+  if (prefill && type === 'economia') {
+    const w = suggestedWeekly(formGoal.itemId.value || null);
+    formGoal.baselineWeek.value = w || '';
+    $('#goal-baseline-hint').textContent = w
+      ? `Sugestão com base nos seus registros dos últimos 30 dias: ${brl(w)} por semana.`
+      : 'Ainda não há registros de gasto. Informe quanto você costuma gastar por semana.';
+  }
+}
+
+function openGoal(id) {
+  editingGoal = id || null;
+  const g = id ? goal(id) : { type: 'economia', itemId: null, target: '', baselineWeek: null, reward: '', rewardEmoji: '🎁', startedAt: Date.now() };
+  $('#dlg-goal-title').textContent = id ? 'Editar meta' : 'Nova meta';
+  formGoal.type.value = g.type;
+  fillGoalItems(g.type, g.itemId || '');
+  formGoal.target.value = g.target;
+  formGoal.reward.value = g.reward;
+  formGoal.rewardEmoji.value = g.rewardEmoji || '🎁';
+  formGoal.startedAt.value = new Date(g.startedAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  updateGoalForm(!id);
+  if (id) { formGoal.baselineWeek.value = g.baselineWeek ?? ''; $('#goal-baseline-hint').textContent = ''; }
+  $('#btn-delete-goal').hidden = !id;
+  dlgGoal.showModal();
+}
+$$('#form-goal [name=type]').forEach(r => r.onchange = () => { fillGoalItems(formGoal.type.value, null); updateGoalForm(true); });
+formGoal.itemId.onchange = () => updateGoalForm(true);
+
+formGoal.onsubmit = e => {
+  if (e.submitter?.value !== 'save') return;
+  const type = formGoal.type.value;
+  if (type !== 'economia' && !formGoal.itemId.value) { e.preventDefault(); alert('Escolha um card para esta meta.'); return; }
+  const [y, m, d] = formGoal.startedAt.value.split('-').map(Number);
+  const start = formGoal.startedAt.value ? new Date(y, m - 1, d).getTime() : Date.now();
+  const data = {
+    type, itemId: formGoal.itemId.value || null,
+    target: parseFloat(formGoal.target.value) || 0,
+    baselineWeek: type === 'economia' ? (parseFloat(formGoal.baselineWeek.value) || 0) : null,
+    reward: formGoal.reward.value.trim(), rewardEmoji: formGoal.rewardEmoji.value.trim() || '🎁',
+    startedAt: start >= startOfDay() ? Date.now() : start,
+  };
+  // editar sem mudar a data mantém o início original
+  if (editingGoal && startOfDay(goal(editingGoal).startedAt) === startOfDay(start)) data.startedAt = goal(editingGoal).startedAt;
+  if (editingGoal) {
+    const g = goal(editingGoal);
+    Object.assign(g, data);
+    if (g.completedAt && !g.claimedAt && !goalProgress(g).done) g.completedAt = null;
+  } else {
+    state.goals.push({ id: uid(), completedAt: null, claimedAt: null, ...data });
+  }
+  save(); render();
+};
+
+$('#btn-delete-goal').onclick = () => {
+  if (!confirm('Excluir esta meta?')) return;
+  state.goals = state.goals.filter(g => g.id !== editingGoal);
+  save(); dlgGoal.close(); render();
+};
+
 /* ================= Aparência ================= */
 function renderAppearance() {
   const { THEMES, ACCENTS, read, resolve } = window.Theme;
@@ -437,14 +653,14 @@ $('#input-import').onchange = async e => {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.items)) throw new Error();
     if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || [];
+    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || [];
     save(); toast('Backup importado'); go('cards');
   } catch { alert('Arquivo de backup inválido.'); }
   e.target.value = '';
 };
 $('#btn-reset').onclick = () => {
   if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
-  state.items = []; state.logs = []; state.reflections = []; save(); go('cards');
+  state.items = []; state.logs = []; state.reflections = []; state.goals = []; save(); go('cards');
 };
 
 /* ================= Conta / sincronização ================= */
@@ -465,7 +681,7 @@ function renderAccount() {
 const syncHooks = {
   getState: () => state,
   setState: s => {
-    state = { items: s.items, logs: s.logs, reflections: s.reflections };
+    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [] };
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     render();
   },

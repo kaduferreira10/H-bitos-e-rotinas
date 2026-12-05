@@ -53,3 +53,23 @@ create policy dono on public.hab_registros for all to authenticated using (user_
 create policy dono on public.hab_reflexoes for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
 
 grant select, insert, update, delete on public.hab_cards, public.hab_registros, public.hab_reflexoes to authenticated;
+
+-- v0.4: metas com recompensa
+create table if not exists public.hab_metas (
+  id            text primary key,
+  user_id       text not null default (auth.user_id()),
+  card_id       text references public.hab_cards(id) on delete cascade,
+  type          text not null check (type in ('economia','dias_sem','vezes')),
+  target        numeric not null,
+  baseline_week numeric,
+  reward        text not null,
+  reward_emoji  text,
+  started_at    timestamptz not null default now(),
+  completed_at  timestamptz,
+  claimed_at    timestamptz
+);
+create index if not exists hab_metas_user_idx on public.hab_metas (user_id);
+alter table public.hab_metas enable row level security;
+drop policy if exists dono on public.hab_metas;
+create policy dono on public.hab_metas for all to authenticated using (user_id = auth.user_id()) with check (user_id = auth.user_id());
+grant select, insert, update, delete on public.hab_metas to authenticated;

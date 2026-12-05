@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=7';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=8';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -28,17 +28,29 @@ const TABLES = {
     toRow: r => ({ id: r.id, card_id: r.itemId, ts: new Date(r.ts).toISOString(), mood: r.mood, text: r.text }),
     fromRow: r => ({ id: r.id, itemId: r.card_id, ts: Date.parse(r.ts), mood: r.mood, text: r.text }),
   },
+  goals: {
+    name: 'hab_metas',
+    optional: true, // tabela criada depois: se ainda não existir, as metas ficam só no aparelho
+    toRow: g => ({ id: g.id, card_id: g.itemId, type: g.type, target: g.target, baseline_week: g.baselineWeek,
+      reward: g.reward, reward_emoji: g.rewardEmoji, started_at: iso(g.startedAt), completed_at: iso(g.completedAt), claimed_at: iso(g.claimedAt) }),
+    fromRow: r => ({ id: r.id, itemId: r.card_id, type: r.type, target: +r.target, baselineWeek: r.baseline_week == null ? null : +r.baseline_week,
+      reward: r.reward, rewardEmoji: r.reward_emoji || '🎁', startedAt: Date.parse(r.started_at), completedAt: ms(r.completed_at), claimedAt: ms(r.claimed_at) }),
+  },
 };
+function iso(t) { return t == null ? null : new Date(t).toISOString(); }
+function ms(t) { return t == null ? null : Date.parse(t); }
+const missingTables = new Set();
+const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['items', 'logs', 'reflections'];
-const DELETE_ORDER = ['logs', 'reflections', 'items'];
+const UPSERT_ORDER = ['items', 'logs', 'reflections', 'goals'];
+const DELETE_ORDER = ['logs', 'reflections', 'goals', 'items'];
 
 let client = null;
 let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
 export let user = null;
 
-const empty = () => ({ items: [], logs: [], reflections: [] });
+const empty = () => ({ items: [], logs: [], reflections: [], goals: [] });
 const readSnap = () => { try { return JSON.parse(localStorage.getItem(SNAP_KEY)); } catch { return null; } };
 const writeSnap = s => localStorage.setItem(SNAP_KEY, JSON.stringify(s));
 const clone = s => JSON.parse(JSON.stringify(s));
@@ -47,7 +59,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=7');
+    const { createClient } = await import('./vendor/neon.js?v=8');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -137,7 +149,7 @@ function diff(prev, cur) {
     const before = new Map((prev[key] || []).map(x => [x.id, JSON.stringify(x)]));
     const now = new Set();
     ups[key] = [];
-    for (const x of cur[key]) { now.add(x.id); if (before.get(x.id) !== JSON.stringify(x)) ups[key].push(x); }
+    for (const x of cur[key] || []) { now.add(x.id); if (before.get(x.id) !== JSON.stringify(x)) ups[key].push(x); }
     dels[key] = [...before.keys()].filter(id => !now.has(id));
   }
   return { ups, dels, count: UPSERT_ORDER.reduce((n, k) => n + ups[k].length + dels[k].length, 0) };
@@ -154,16 +166,23 @@ async function push() {
     if (!count) { status('ok'); return; }
     status('sync', `Enviando ${count} alteração(ões)…`);
     const c = await getClient();
+    const skipped = new Set();
+    const handle = (key, error) => {
+      if (!error) return;
+      if (TABLES[key].optional && isMissing(error)) { skipped.add(key); missingTables.add(key); return; }
+      throw error;
+    };
     for (const key of DELETE_ORDER) if (dels[key].length) {
       const { error } = await c.from(TABLES[key].name).delete().in('id', dels[key]);
-      if (error) throw error;
+      handle(key, error);
     }
-    for (const key of UPSERT_ORDER) if (ups[key].length) {
+    for (const key of UPSERT_ORDER) if (ups[key].length && !skipped.has(key)) {
       const { error } = await c.from(TABLES[key].name).upsert(ups[key].map(TABLES[key].toRow));
-      if (error) throw error;
+      handle(key, error);
     }
+    for (const key of skipped) cur[key] = snap[key] || []; // tenta de novo depois
     writeSnap(cur);
-    status('ok');
+    status('ok', skipped.size ? '☁️ Salvo na nuvem (metas ainda só no aparelho: falta criar a tabela hab_metas)' : '');
   } catch (e) {
     status('error', errMsg(e));
     clearTimeout(timer);
@@ -185,19 +204,27 @@ export async function pull() {
     status('sync', 'Sincronizando…');
     const c = await getClient();
     const remote = empty();
+    const missing = new Set();
     for (const key of UPSERT_ORDER) {
       const { data, error } = await c.from(TABLES[key].name).select('*');
+      if (error && TABLES[key].optional && isMissing(error)) { missing.add(key); continue; }
       if (error) throw error;
       remote[key] = data.map(TABLES[key].fromRow);
     }
+    const prevSnap = readSnap();
     let next = remote;
-    if (!readSnap()) {
+    if (missing.size) {
+      // tabela opcional ainda não existe: mantém o que está no aparelho
+      next = { ...remote };
+      for (const key of missing) { next[key] = app.getState()[key] || []; remote[key] = prevSnap?.[key] || []; }
+    }
+    if (!prevSnap) {
       // primeira sincronização neste aparelho: mantém o que só existe localmente
       const local = app.getState();
       next = empty();
       for (const key of UPSERT_ORDER) {
         const ids = new Set(remote[key].map(x => x.id));
-        next[key] = [...remote[key], ...local[key].filter(x => !ids.has(x.id))];
+        next[key] = [...remote[key], ...(local[key] || []).filter(x => !ids.has(x.id))];
       }
     }
     writeSnap(remote);
