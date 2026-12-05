@@ -427,3 +427,9 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
 .mtable table { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .mtable td { padding: 4px 2px; border-bottom: 1px solid color-mix(in srgb, var(--muted) 15%, transparent); }
 .mtable td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* aviso por cima das janelas (popover) */
+.toast[popover] { margin: 0; border: none; color: var(--text); inset: auto auto calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 90px) 50%;
+  max-width: calc(100vw - 32px); width: max-content; overflow: visible; }
+.toast[popover]:not(:popover-open) { display: none; }
+.toast { display: flex; align-items: center; gap: 12px; }

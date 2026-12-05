@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=22';
+import * as sync from './sync.js?v=23';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -116,13 +116,35 @@ function streak(it) {
 }
 
 let toastTimer;
+/* Janelas abertas (a de cima recebe o aviso, para o "Desfazer" poder ser tocado) */
+const dialogStack = [];
+const origShowModal = HTMLDialogElement.prototype.showModal;
+HTMLDialogElement.prototype.showModal = function () {
+  origShowModal.call(this);
+  if (!dialogStack.includes(this)) dialogStack.push(this);
+};
+document.addEventListener('close', e => {
+  const i = dialogStack.indexOf(e.target); if (i < 0) return;
+  dialogStack.splice(i, 1);
+  const t = $('#toast');
+  if (e.target.contains(t)) placeToast(t, true);
+}, true);
+function placeToast(t, keepOpen = false) {
+  const host = dialogStack.filter(d => d.open).pop() || document.body;
+  if (t.parentElement !== host) host.appendChild(t);
+  if (t.showPopover && (keepOpen ? t.classList.contains('show') : true)) {
+    try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch { /* sem suporte */ }
+  }
+}
+
 function toast(msg, undo) {
   const t = $('#toast');
   t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button>Desfazer</button>' : '');
-  if (undo) $('button', t).onclick = () => { undo(); t.classList.remove('show'); };
-  t.classList.add('show');
+  if (undo) $('button', t).onclick = () => { undo(); t.classList.remove('show'); try { t.hidePopover?.(); } catch { } };
+  placeToast(t); // por cima e tocável, mesmo com uma janela aberta
+  t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+  toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(() => { if (!t.classList.contains('show')) try { t.hidePopover?.(); } catch { } }, 250); }, 3500);
 }
 
 /* ================= Navegação ================= */
@@ -236,9 +258,10 @@ function quickLog(id) {
   const log = { id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' };
   state.logs.push(log); save();
   if (navigator.vibrate) navigator.vibrate(15);
-  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); });
+  if (dlgDetail.open) openDetail(id);
+  if (imp) askMood(log); // a janela abre antes do aviso, para o "Desfazer" ficar visível
+  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); if (dlgDetail.open) openDetail(id); });
   render(); // depois do aviso, para a comemoração de meta aparecer por cima
-  if (imp) askMood(log);
 }
 
 /* ---------- Registro rápido: quanto gastou / quanto tempo ---------- */
