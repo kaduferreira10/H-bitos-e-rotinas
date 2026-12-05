@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=14">
-  <script src="theme.js?v=14"></script>
+  <link rel="stylesheet" href="styles.css?v=15">
+  <script src="theme.js?v=15"></script>
 </head>
 <body>
   <header class="topbar">
@@ -128,7 +128,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.10</p>
+      <p class="muted center">Hábitos e Rotinas · v0.11</p>
     </section>
   </main>
 
@@ -271,7 +271,7 @@
       <label>Card<select name="itemId"></select></label>
       <label id="goal-target-label">Quanto quer economizar? (R$)<input name="target" type="number" min="0.01" step="any" required inputmode="decimal"></label>
       <div id="goal-baseline-wrap">
-        <label>Quanto você costumava gastar por semana? (R$)<input name="baselineWeek" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        <label>Quanto você costuma gastar por dia nisso? (R$)<input name="baselineDay" type="number" min="0" step="0.01" inputmode="decimal"></label>
         <small class="muted" id="goal-baseline-hint"></small>
       </div>
       <div class="row">
@@ -316,6 +316,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=14"></script>
+  <script type="module" src="app.js?v=15"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=14';
+import * as sync from './sync.js?v=15';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -765,38 +765,41 @@ function spentBetween(itemId, from, to = Infinity) {
   return ids.reduce((s, id) => s + itemSpend(id, from, to).cost, 0);
 }
 
-/** Gasto médio semanal dos últimos 30 dias (base para metas de economia). */
-function suggestedWeekly(itemId) {
+/** Gasto médio por dia (base para metas de economia). */
+function suggestedDaily(itemId) {
   const est = (itemId ? [item(itemId)] : badItems()).reduce((s, i) => s + weeklyCost(i), 0);
-  if (est) return Math.round(est * 100) / 100;
-  const since = startOfDay() - 30 * DAY;
-  const first = Math.min(...state.items.filter(i => !itemId || i.id === itemId).map(i => i.createdAt), Date.now());
-  const days = Math.max(7, (Date.now() - Math.max(since, first)) / DAY);
-  return Math.round(spentBetween(itemId, since) / days * 7 * 100) / 100;
+  const d = est / 7; return d >= 5 ? Math.round(d) : Math.round(d * 100) / 100;
 }
+const goalDaily = g => (g.baselineWeek || 0) / 7;
+/** Dias completos desde o início da meta (o dia de hoje conta quando termina). */
+const goalDays = g => Math.max(0, Math.round((startOfDay() - startOfDay(g.startedAt)) / DAY));
 
 /** Progresso atual de uma meta: { value, pct, done, detail, eta } */
 function goalProgress(g) {
-  const now = Date.now(), days = Math.max(0, (now - g.startedAt) / DAY);
+  const days = goalDays(g);
   let value = 0, detail = '', eta = '';
   if (g.type === 'economia') {
-    const spent = spentBetween(g.itemId, g.startedAt);
-    value = Math.max(0, (g.baselineWeek || 0) / 7 * days - spent);
+    // cada dia que termina vale o gasto diário habitual; o que você gastou nesses dias é descontado
+    const full = goalDays(g), daily = goalDaily(g);
+    const spent = spentBetween(g.itemId, startOfDay(g.startedAt), startOfDay());
+    value = Math.max(0, Math.round((daily * full - spent) * 100) / 100);
     detail = `${brl(value)} de ${brl(g.target)}`;
-    const rate = days >= 1 ? value / days : (g.baselineWeek || 0) / 7;
-    if (value < g.target && rate > 0) eta = `no ritmo atual, faltam ~${Math.ceil((g.target - value) / rate)} dia(s)`;
-    else if (value < g.target) eta = 'gaste menos que o habitual para começar a economizar';
+    const rate = full >= 1 ? value / full : daily;
+    if (value < g.target && rate > 0) {
+      const left = Math.ceil((g.target - value) / rate);
+      eta = `${full ? `dia ${full} · ` : 'conta a partir de amanhã · '}faltam ~${left} dia${left === 1 ? '' : 's'}`;
+    } else if (value < g.target) eta = 'gaste menos que o habitual para começar a economizar';
   } else if (g.type === 'dias_sem') {
     const last = state.logs.filter(l => l.itemId === g.itemId && l.ts >= g.startedAt).reduce((m, l) => Math.max(m, l.ts), g.startedAt);
     value = Math.floor((startOfDay() - startOfDay(last)) / DAY);
-    detail = `${value} de ${num(g.target)} dia(s)`;
+    detail = `${value} de ${num(g.target)} dias`;
     if (last > g.startedAt) eta = `recomeçou em ${new Date(last).toLocaleDateString('pt-BR')}`;
-    if (value < g.target) eta = (eta ? eta + ' · ' : '') + `faltam ${num(g.target - value)} dia(s)`;
+    if (value < g.target) eta = (eta ? eta + ' · ' : '') + `faltam ${num(g.target - value)} dia${g.target - value === 1 ? '' : 's'}`;
   } else {
     value = state.logs.filter(l => l.itemId === g.itemId && l.ts >= g.startedAt).reduce((s, l) => s + l.qty, 0);
-    detail = `${num(value)} de ${num(g.target)} vez(es)`;
+    detail = `${num(value)} de ${vezes(g.target)}`;
     const rate = days >= 1 ? value / days : 0;
-    if (value < g.target && rate > 0) eta = `no ritmo atual, faltam ~${Math.ceil((g.target - value) / rate)} dia(s)`;
+    if (value < g.target && rate > 0) { const left = Math.ceil((g.target - value) / rate); eta = `no ritmo atual, faltam ~${left} dia${left === 1 ? '' : 's'}`; }
   }
   const pct = g.target > 0 ? Math.min(100, value / g.target * 100) : 0;
   return { value, pct, done: value >= g.target, detail, eta };
@@ -897,13 +900,13 @@ function updateGoalForm(prefill) {
   const type = formGoal.type.value;
   $('#goal-target-label').firstChild.textContent = GOAL_TYPES[type].ask;
   $('#goal-baseline-wrap').hidden = type !== 'economia';
-  formGoal.baselineWeek.required = type === 'economia';
+  formGoal.baselineDay.required = type === 'economia';
   if (prefill && type === 'economia') {
-    const w = suggestedWeekly(formGoal.itemId.value || null);
-    formGoal.baselineWeek.value = w || '';
-    $('#goal-baseline-hint').textContent = w
-      ? `Sugestão com base no gasto semanal dos seus cards: ${brl(w)} por semana.`
-      : 'Ainda não há registros de gasto. Informe quanto você costuma gastar por semana.';
+    const d = suggestedDaily(formGoal.itemId.value || null);
+    formGoal.baselineDay.value = d || '';
+    $('#goal-baseline-hint').textContent = d
+      ? `Sugestão pelos seus cards: ${brl(d)} por dia. Cada dia sem gastar soma isso à meta.`
+      : 'Cada dia sem gastar soma esse valor à meta.';
   }
 }
 
@@ -918,7 +921,7 @@ function openGoal(id) {
   formGoal.rewardEmoji.value = g.rewardEmoji || '🎁';
   formGoal.startedAt.value = new Date(g.startedAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   updateGoalForm(!id);
-  if (id) { formGoal.baselineWeek.value = g.baselineWeek ?? ''; $('#goal-baseline-hint').textContent = ''; }
+  if (id) { formGoal.baselineDay.value = g.baselineWeek != null ? Math.round(g.baselineWeek / 7 * 100) / 100 : ''; $('#goal-baseline-hint').textContent = 'Cada dia sem gastar soma esse valor à meta.'; }
   $('#btn-delete-goal').hidden = !id;
   dlgGoal.showModal();
 }
@@ -934,7 +937,7 @@ formGoal.onsubmit = e => {
   const data = {
     type, itemId: formGoal.itemId.value || null,
     target: parseFloat(formGoal.target.value) || 0,
-    baselineWeek: type === 'economia' ? (parseFloat(formGoal.baselineWeek.value) || 0) : null,
+    baselineWeek: type === 'economia' ? (parseFloat(formGoal.baselineDay.value) || 0) * 7 : null,
     reward: formGoal.reward.value.trim(), rewardEmoji: formGoal.rewardEmoji.value.trim() || '🎁',
     startedAt: start >= startOfDay() ? Date.now() : start,
   };
