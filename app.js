@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=18';
+import * as sync from './sync.js?v=19';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -140,7 +140,7 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 
 function render() {
   afterChange();
-  if (currentView === 'cards') { renderCheckin(); renderCards(); renderReminderBanner(); }
+  if (currentView === 'cards') { renderCheckin(); renderRoutine(); renderCards(); renderReminderBanner(); }
   if (currentView === 'metas') renderGoals();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') { renderForecast(); renderStats(); }
@@ -174,7 +174,7 @@ function renderCards() {
 
   const order = Object.keys(KINDS);
   const list = state.items
-    .filter(i => filter === 'todos' || i.kind === filter)
+    .filter(i => (filter === 'todos' && i.kind !== 'rotina') || i.kind === filter)
     .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.level - a.level);
 
   $('#cards-empty').hidden = state.items.length > 0;
@@ -374,6 +374,90 @@ function moodPanelHtml() {
     </div>`;
 }
 
+/* ================= Checklist da rotina ================= */
+const routineItems = () => state.items.filter(i => i.kind === 'rotina').sort((a, b) => a.createdAt - b.createdAt);
+const doneOn = (id, day) => state.logs.some(l => l.itemId === id && l.ts >= day && l.ts < day + DAY);
+
+/** Dias seguidos com a rotina toda feita (hoje conta quando estiver completa). */
+function routineStreak() {
+  const items = routineItems(); if (!items.length) return 0;
+  const full = d => items.every(i => i.createdAt >= d + DAY || doneOn(i.id, d));
+  let d = startOfDay(), n = 0;
+  if (!full(d)) d -= DAY;
+  while (n < 3650 && full(d) && items.some(i => i.createdAt < d + DAY)) { n++; d -= DAY; }
+  return n;
+}
+
+function renderRoutine() {
+  const box = $('#routine'), items = routineItems(), today = startOfDay();
+  box.hidden = !state.items.length;
+  const sug = PRESETS.filter(p => p.kind === 'rotina' && !state.items.some(i => i.name.toLowerCase() === p.name.toLowerCase()));
+  const chips = () => `<div class="presets left">${sug.map(p => `<button type="button" class="preset good" data-rpre="${PRESETS.indexOf(p)}">${p.emoji} ${p.name}</button>`).join('')}
+    <button type="button" class="preset" id="routine-other">✏️ Outro…</button></div>`;
+  const bindChips = () => {
+    $$('[data-rpre]', box).forEach(b => b.onclick = () => { box.dataset.adding = '1'; addRoutineItem(PRESETS[+b.dataset.rpre]); });
+    $('#routine-other').onclick = () => openItem(null, { emoji: '✅', name: '', kind: 'rotina', unit: 'vez', cost: 0, minutes: 0, health: 0 });
+  };
+  if (!items.length) {
+    box.className = 'panel routine';
+    box.innerHTML = `
+      <div class="routine-head"><h2>✅ Rotina diária</h2></div>
+      <p class="muted small" style="margin:6px 0 0">Monte seu checklist do dia. Toque para adicionar:</p>
+      ${chips()}`;
+    bindChips();
+    return;
+  }
+  const done = items.filter(i => doneOn(i.id, today)).length, all = done === items.length, st = routineStreak();
+  box.className = 'panel routine' + (all ? ' complete' : '');
+  box.innerHTML = `
+    <div class="routine-head"><h2>✅ Rotina de hoje</h2><b>${all ? '🎉 ' : ''}${done}/${items.length}</b></div>
+    <div class="meter"><i style="width:${done / items.length * 100}%;background:var(--ok)"></i></div>
+    ${items.map(i => {
+      const d = doneOn(i.id, today);
+      return `<div class="check-row ${d ? 'done' : ''}" data-check="${i.id}" role="checkbox" aria-checked="${d}">
+        <span class="box">✓</span>
+        <span class="label">${esc(i.emoji)} ${esc(i.name)}</span>
+        <button type="button" class="linkish" data-open="${i.id}" aria-label="Detalhes">›</button>
+      </div>`;
+    }).join('')}
+    <div class="routine-foot">
+      <span>${st ? `🔥 ${st} dia${st === 1 ? '' : 's'} com a rotina completa` : all ? '' : 'Complete tudo para começar uma sequência'}</span>
+      <button type="button" class="linkish" id="routine-add">${box.dataset.adding ? 'Pronto' : '＋ Adicionar'}</button>
+    </div>
+    ${box.dataset.adding ? chips() : ''}`;
+  if (box.dataset.adding) bindChips();
+  $$('[data-check]', box).forEach(r => r.onclick = e => {
+    if (e.target.closest('[data-open]')) return;
+    toggleRoutine(r.dataset.check);
+  });
+  $$('[data-open]', box).forEach(b => b.onclick = () => openDetail(b.dataset.open));
+  $('#routine-add').onclick = () => { box.dataset.adding = box.dataset.adding ? '' : '1'; renderRoutine(); };
+}
+
+function toggleRoutine(id) {
+  const today = startOfDay(), it = item(id);
+  if (doneOn(id, today)) {
+    const removed = state.logs.filter(l => l.itemId === id && l.ts >= today && l.ts < today + DAY);
+    state.logs = state.logs.filter(l => !removed.includes(l));
+    save(); render();
+    toast(`${it.emoji} ${it.name} desmarcado`, () => { state.logs.push(...removed); save(); render(); });
+    return;
+  }
+  state.logs.push({ id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' });
+  save();
+  if (navigator.vibrate) navigator.vibrate(15);
+  const items = routineItems();
+  render();
+  if (items.every(i => doneOn(i.id, today))) celebrate('🎉 Rotina de hoje completa!');
+}
+
+function addRoutineItem(p) {
+  state.items.push({ id: uid(), emoji: p.emoji, name: p.name, kind: 'rotina', level: 3, goal: 'aumentar', unit: p.unit || 'vez',
+    cost: 0, minutes: p.minutes || 0, health: 0, why: '', createdAt: Date.now() });
+  save(); render();
+  toast(`${p.emoji} ${p.name} adicionado à rotina`);
+}
+
 /* ---------- Criar / editar card ---------- */
 const PRESETS = [
   { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', impact: 'dinheiro', unit: 'vez', cost: 150, minutes: 0, health: 4 },
@@ -392,6 +476,10 @@ const PRESETS = [
   { emoji: '💧', name: 'Beber água', kind: 'rotina', unit: 'copo', cost: 0, minutes: 0, health: 0 },
   { emoji: '🧘', name: 'Meditar', kind: 'rotina', unit: 'sessão', cost: 0, minutes: 10, health: 0 },
   { emoji: '😴', name: 'Dormir cedo', kind: 'rotina', unit: 'noite', cost: 0, minutes: 0, health: 0 },
+  { emoji: '🛏️', name: 'Arrumar a cama', kind: 'rotina', unit: 'vez', cost: 0, minutes: 0, health: 0 },
+  { emoji: '💊', name: 'Tomar remédio/vitamina', kind: 'rotina', unit: 'vez', cost: 0, minutes: 0, health: 0 },
+  { emoji: '🙏', name: 'Gratidão', kind: 'rotina', unit: 'vez', cost: 0, minutes: 5, health: 0 },
+  { emoji: '📵', name: 'Sem celular antes de dormir', kind: 'rotina', unit: 'noite', cost: 0, minutes: 0, health: 0 },
 ];
 const presetHtml = () => PRESETS
   .filter(p => !state.items.some(i => i.name.toLowerCase() === p.name.toLowerCase()))

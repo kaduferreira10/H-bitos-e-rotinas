@@ -355,3 +355,21 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
 .goal-period span { font-size: 13px; line-height: 1.3; padding: 8px 2px; }
 .goal-period small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .goal-avg { display: block; margin-top: 6px; font-size: 12px; }
+
+/* Checklist da rotina */
+.routine { padding: 12px 14px; margin-bottom: 12px; }
+.routine-head { display: flex; align-items: center; gap: 8px; }
+.routine-head h2 { margin: 0; font-size: 17px; flex: 1; }
+.routine-head b { font-size: 15px; color: var(--muted); }
+.routine .meter { margin: 8px 0 4px; }
+.routine.complete .routine-head b { color: var(--ok); }
+.check-row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid color-mix(in srgb, var(--muted) 18%, transparent); cursor: pointer; user-select: none; }
+.check-row:last-of-type { border-bottom: none; }
+.check-row .box { width: 26px; height: 26px; flex: none; border-radius: 8px; border: 2px solid var(--muted); display: grid; place-items: center; font-size: 16px; color: transparent; transition: .15s; }
+.check-row.done .box { background: var(--ok); border-color: var(--ok); color: #fff; }
+.check-row .label { flex: 1; min-width: 0; }
+.check-row.done .label { color: var(--muted); text-decoration: line-through; }
+.check-row small { color: var(--muted); font-size: 12px; }
+.routine-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.routine .presets { margin-top: 8px; }
+.routine-foot .linkish { white-space: nowrap; flex: none; }
