@@ -1,0 +1,10 @@
+{
+  "name": "habitos-lembretes",
+  "private": true,
+  "type": "module",
+  "description": "Envia os lembretes diários (GitHub Actions).",
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2",
+    "web-push": "3.6.7"
+  }
+}

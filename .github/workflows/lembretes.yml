@@ -1,0 +1,30 @@
+name: Lembretes diários
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # a cada 15 minutos (o GitHub pode atrasar alguns minutos)
+  workflow_dispatch:          # permite rodar na mão pela aba Actions
+  push:
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/lembretes.yml'
+
+concurrency:
+  group: lembretes
+  cancel-in-progress: false
+
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+      - run: npm ci --prefix scripts
+      - run: node scripts/send-reminders.mjs
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
