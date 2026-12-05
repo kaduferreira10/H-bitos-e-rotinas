@@ -28,7 +28,7 @@ webpush.setVapidDetails(APP_URL, cfg.public_key, cfg.private_key);
 // 2) Lembretes que já passaram do horário hoje (no fuso de cada um) e ainda não foram enviados.
 //    A tarefa do GitHub pode atrasar alguns minutos; por isso a janela vai até o fim do dia.
 const due = await sql`
-  select r.id, r.user_id, r.texto, (now() at time zone r.tz)::date as hoje
+  select r.id, r.user_id, r.texto, r.tz, (now() at time zone r.tz)::date as hoje
   from hab_lembretes r
   where r.ativo
     and extract(dow from now() at time zone r.tz)::int = any (r.dias)
@@ -36,7 +36,27 @@ const due = await sql`
     and (r.last_sent is null or r.last_sent < (now() at time zone r.tz)::date)`;
 console.log(`${due.length} lembrete(s) para enviar.`);
 
+// Lembrete de humor: não precisa avisar quem já marcou o humor hoje (no fuso do lembrete).
+async function moodDoneToday(r) {
+  if (!/humor/i.test(r.texto || '')) return false;
+  try {
+    const [x] = await sql`
+      select 1 from hab_humor
+      where user_id = ${r.user_id} and card_id is null
+        and (ts at time zone ${r.tz})::date = (now() at time zone ${r.tz})::date
+      limit 1`;
+    return Boolean(x);
+  } catch {
+    return false; // tabela de humor ainda não criada: envia normalmente
+  }
+}
+
 for (const r of due) {
+  if (await moodDoneToday(r)) {
+    await sql`update hab_lembretes set last_sent = ${r.hoje} where id = ${r.id}`;
+    console.log(`Lembrete ${r.id}: humor já marcado hoje, pulado.`);
+    continue;
+  }
   const subs = await sql`select endpoint, p256dh, auth from hab_push_inscricoes where user_id = ${r.user_id}`;
   const payload = JSON.stringify({ title: 'Hábitos e Rotinas', body: r.texto || DEFAULT_TEXT, url: APP_URL, tag: 'lembrete-' + r.id });
   let sent = 0;
