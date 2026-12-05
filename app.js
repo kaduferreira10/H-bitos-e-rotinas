@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=11';
+import * as sync from './sync.js?v=12';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -46,14 +46,45 @@ function fmtDate(t) {
 }
 const item = id => state.items.find(i => i.id === id);
 const logsOf = id => state.logs.filter(l => l.itemId === id);
-const logCost = l => (l.cost != null ? l.cost : (item(l.itemId)?.cost || 0) * l.qty);
+/** Valor mostrado em cada registro: hábitos bons custam por vez; vícios só mostram valor se informado no registro. */
+const logCost = l => {
+  const it = item(l.itemId);
+  if (l.cost != null) return l.cost;
+  return it && !isBad(it) ? (it.cost || 0) * l.qty : 0;
+};
+
+/**
+ * Quantidade, dinheiro e tempo de um card num período.
+ * Vícios e hábitos ruins: custo e tempo são POR DIA — contam uma vez em cada dia com registro
+ * (se algum registro do dia tiver valor informado, vale a soma desses valores naquele dia).
+ * Hábitos bons e rotinas: custo e tempo são POR VEZ.
+ */
+function itemSpend(id, from = 0, to = Infinity) {
+  const it = item(id);
+  let qty = 0, cost = 0, minutes = 0;
+  if (!it) return { qty, cost, minutes, days: 0 };
+  const days = new Map(); // dia -> soma dos valores informados (ou null)
+  for (const l of state.logs) {
+    if (l.itemId !== id || l.ts < from || l.ts >= to) continue;
+    qty += l.qty;
+    if (isBad(it)) {
+      const k = dayKey(l.ts);
+      const prev = days.has(k) ? days.get(k) : null;
+      days.set(k, l.cost != null ? (prev || 0) + l.cost : prev);
+    } else {
+      cost += l.cost != null ? l.cost : (it.cost || 0) * l.qty;
+      minutes += (it.minutes || 0) * l.qty;
+    }
+  }
+  if (isBad(it)) for (const explicit of days.values()) {
+    cost += explicit != null ? explicit : (it.cost || 0);
+    minutes += it.minutes || 0;
+  }
+  return { qty, cost, minutes, days: days.size };
+}
 const isBad = it => KINDS[it.kind]?.bad;
 
-function sumSince(id, since) {
-  let qty = 0, cost = 0;
-  for (const l of state.logs) if (l.itemId === id && l.ts >= since) { qty += l.qty; cost += logCost(l); }
-  return { qty, cost, minutes: qty * (item(id)?.minutes || 0) };
-}
+const sumSince = (id, since) => itemSpend(id, since);
 /** 45 → "45 min", 130 → "2h10", 6000 → "100 h" */
 function fmtMin(m) {
   m = Math.round(m || 0);
@@ -119,10 +150,10 @@ function renderCards() {
 
   // resumo do dia
   let spentToday = 0, spentMonth = 0, badToday = 0;
-  for (const l of state.logs) {
-    const it = item(l.itemId); if (!it) continue;
-    if (l.ts >= today) { spentToday += logCost(l); if (isBad(it)) badToday += l.qty; }
-    if (l.ts >= monthAgo) spentMonth += logCost(l);
+  for (const it of state.items) {
+    const t = itemSpend(it.id, today);
+    spentToday += t.cost; spentMonth += itemSpend(it.id, monthAgo).cost;
+    if (isBad(it)) badToday += t.qty;
   }
   $('#today-summary').innerHTML = `
     <div class="stat"><b>${brl(spentToday)}</b><small>gasto hoje</small></div>
@@ -194,14 +225,14 @@ function quickLog(id) {
 
 /* ---------- Criar / editar card ---------- */
 const PRESETS = [
-  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', unit: 'dose', cost: 10, minutes: 0, health: 4 },
-  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', unit: 'cigarro', cost: 1, minutes: 7, health: 5 },
-  { emoji: '🎰', name: 'Apostas', kind: 'vicio', unit: 'aposta', cost: 20, minutes: 15, health: 3 },
-  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', unit: 'vez', cost: 0, minutes: 30, health: 2 },
-  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', unit: 'partida', cost: 0, minutes: 45, health: 2 },
+  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', unit: 'dose', cost: 40, minutes: 0, health: 4 },
+  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', unit: 'cigarro', cost: 12, minutes: 60, health: 5 },
+  { emoji: '🎰', name: 'Apostas', kind: 'vicio', unit: 'aposta', cost: 50, minutes: 60, health: 3 },
+  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', unit: 'vez', cost: 0, minutes: 180, health: 2 },
+  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', unit: 'partida', cost: 0, minutes: 120, health: 2 },
   { emoji: '🍔', name: 'Fast food', kind: 'habito_ruim', unit: 'refeição', cost: 35, minutes: 0, health: 3 },
-  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', unit: 'vez', cost: 5, minutes: 0, health: 2 },
-  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', unit: 'compra', cost: 50, minutes: 0, health: 1 },
+  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', unit: 'vez', cost: 10, minutes: 0, health: 2 },
+  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', unit: 'compra', cost: 80, minutes: 0, health: 1 },
   { emoji: '🏃', name: 'Exercício', kind: 'habito', unit: 'treino', cost: 0, minutes: 45, health: 0 },
   { emoji: '📚', name: 'Leitura', kind: 'habito', unit: 'sessão', cost: 0, minutes: 20, health: 0 },
   { emoji: '🥗', name: 'Comer bem', kind: 'habito', unit: 'refeição', cost: 0, minutes: 0, health: 0 },
@@ -220,6 +251,9 @@ formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
 function updateItemForm() {
   const bad = KINDS[formItem.kind.value].bad;
   $('#harm-box').hidden = !bad;
+  $('#cost-label').firstChild.textContent = bad ? 'Gasto por dia (R$)' : 'Custa por vez (R$)';
+  $('#minutes-label').firstChild.textContent = bad ? 'Tempo por dia (min)' : 'Tempo por vez (min)';
+  $('#per-day-hint').hidden = !bad;
   $('#why-label').firstChild.textContent = bad ? 'Por que quer mudar? ' : 'Por que isso é importante? ';
 }
 $$('#form-item [name=kind]').forEach(r => r.onchange = updateItemForm);
@@ -293,7 +327,7 @@ function openLog(id) {
   $('#dlg-log-title').textContent = `${it.emoji} Registrar · ${it.name}`;
   formLog.qty.value = 1;
   formLog.cost.value = '';
-  formLog.cost.placeholder = it.cost ? `${it.cost.toFixed(2)} por ${it.unit}` : '0,00';
+  formLog.cost.placeholder = !it.cost ? '0,00' : isBad(it) ? `vazio = R$ ${it.cost.toFixed(2)}/dia` : `${it.cost.toFixed(2)} por ${it.unit}`;
   formLog.ts.value = toLocalInput(Date.now());
   formLog.note.value = '';
   dlgLog.showModal();
@@ -490,13 +524,8 @@ const GOAL_TYPES = {
 const goal = id => state.goals.find(g => g.id === id);
 
 function spentBetween(itemId, from, to = Infinity) {
-  let s = 0;
-  for (const l of state.logs) {
-    if (l.ts < from || l.ts >= to) continue;
-    const it = item(l.itemId); if (!it) continue;
-    if (itemId ? l.itemId === itemId : isBad(it)) s += logCost(l);
-  }
-  return s;
+  const ids = itemId ? [itemId] : state.items.filter(isBad).map(i => i.id);
+  return ids.reduce((s, id) => s + itemSpend(id, from, to).cost, 0);
 }
 
 /** Gasto médio semanal dos últimos 30 dias (base para metas de economia). */
