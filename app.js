@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=9';
+import * as sync from './sync.js?v=10';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -141,6 +141,7 @@ function renderCards() {
     .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.level - a.level);
 
   $('#cards-empty').hidden = state.items.length > 0;
+  if (!state.items.length) $('#presets-empty').innerHTML = presetHtml();
   $('#cards').innerHTML = list.map(it => {
     const t = sumSince(it.id, today), m = sumSince(it.id, monthAgo), s = streak(it);
     const streakTxt = isBad(it)
@@ -192,52 +193,85 @@ function quickLog(id) {
 }
 
 /* ---------- Criar / editar card ---------- */
+const PRESETS = [
+  { emoji: '🍺', name: 'Bebida alcoólica', kind: 'vicio', unit: 'dose', cost: 10, minutes: 0, health: 4 },
+  { emoji: '🚬', name: 'Cigarro', kind: 'vicio', unit: 'cigarro', cost: 1, minutes: 7, health: 5 },
+  { emoji: '🎰', name: 'Apostas', kind: 'vicio', unit: 'aposta', cost: 20, minutes: 15, health: 3 },
+  { emoji: '📱', name: 'Redes sociais', kind: 'habito_ruim', unit: 'vez', cost: 0, minutes: 30, health: 2 },
+  { emoji: '🎮', name: 'Videogame', kind: 'habito_ruim', unit: 'partida', cost: 0, minutes: 45, health: 2 },
+  { emoji: '🍔', name: 'Fast food', kind: 'habito_ruim', unit: 'refeição', cost: 35, minutes: 0, health: 3 },
+  { emoji: '🍬', name: 'Doces', kind: 'habito_ruim', unit: 'vez', cost: 5, minutes: 0, health: 2 },
+  { emoji: '🛍️', name: 'Compras por impulso', kind: 'habito_ruim', unit: 'compra', cost: 50, minutes: 0, health: 1 },
+  { emoji: '🏃', name: 'Exercício', kind: 'habito', unit: 'treino', cost: 0, minutes: 45, health: 0 },
+  { emoji: '📚', name: 'Leitura', kind: 'habito', unit: 'sessão', cost: 0, minutes: 20, health: 0 },
+  { emoji: '🥗', name: 'Comer bem', kind: 'habito', unit: 'refeição', cost: 0, minutes: 0, health: 0 },
+  { emoji: '💧', name: 'Beber água', kind: 'rotina', unit: 'copo', cost: 0, minutes: 0, health: 0 },
+  { emoji: '🧘', name: 'Meditar', kind: 'rotina', unit: 'sessão', cost: 0, minutes: 10, health: 0 },
+  { emoji: '😴', name: 'Dormir cedo', kind: 'rotina', unit: 'noite', cost: 0, minutes: 0, health: 0 },
+];
+const presetHtml = () => PRESETS
+  .filter(p => !state.items.some(i => i.name.toLowerCase() === p.name.toLowerCase()))
+  .map(p => `<button type="button" class="preset ${KINDS[p.kind].bad ? 'bad' : 'good'}" data-preset="${PRESETS.indexOf(p)}">${p.emoji} ${p.name}</button>`).join('');
+
 const dlgItem = $('#dlg-item'), formItem = $('#form-item');
 let editingId = null;
 formItem.level.oninput = () => $('#level-out').value = formItem.level.value;
-formItem.health.oninput = () => $('#health-out').value = formItem.health.value;
-function updateCostAsks() {
-  const f = formItem;
-  $('#ask-money').hidden = !f.usesMoney.checked;
-  $('#ask-time').hidden = !f.usesTime.checked;
-  $('#ask-energy').hidden = !f.usesEnergy.checked;
-  $$('#form-item .unit-name').forEach(b => b.textContent = f.unit.value.trim() || 'vez');
-}
-for (const n of ['usesMoney', 'usesTime', 'usesEnergy']) formItem[n].onchange = updateCostAsks;
-formItem.unit.oninput = updateCostAsks;
 
-function openItem(id) {
+function updateItemForm() {
+  const bad = KINDS[formItem.kind.value].bad;
+  $('#harm-box').hidden = !bad;
+  $('#why-label').firstChild.textContent = bad ? 'Por que quer mudar? ' : 'Por que isso é importante? ';
+}
+$$('#form-item [name=kind]').forEach(r => r.onchange = updateItemForm);
+
+function fillItemForm(it) {
+  const f = formItem;
+  f.emoji.value = it.emoji || '⭐'; f.name.value = it.name || '';
+  f.kind.value = it.kind; f.unit.value = it.unit || 'vez';
+  f.cost.value = it.cost > 0 ? it.cost : '';
+  f.minutes.value = it.minutes > 0 ? it.minutes : '';
+  f.health.value = String(it.health > 0 ? it.health : 3);
+  f.why.value = it.why || '';
+  f.level.value = it.level || 3; $('#level-out').value = f.level.value;
+  updateItemForm();
+}
+
+function openItem(id, preset) {
   editingId = id || null;
-  const it = id ? item(id) : { emoji: '🍺', name: '', kind: 'vicio', level: 3, goal: 'reduzir', unit: 'vez', cost: 0, minutes: 0, health: 0, why: '' };
+  const it = id ? item(id) : { emoji: '⭐', name: '', kind: 'vicio', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 3, why: '', ...(preset || {}) };
   $('#dlg-item-title').textContent = id ? 'Editar card' : 'Novo card';
-  for (const k of ['emoji', 'name', 'kind', 'level', 'goal', 'unit', 'why']) formItem[k].value = it[k] ?? '';
-  formItem.usesMoney.checked = it.cost > 0;
-  formItem.usesTime.checked = it.minutes > 0;
-  formItem.usesEnergy.checked = it.health > 0;
-  formItem.cost.value = it.cost > 0 ? it.cost : '';
-  formItem.minutes.value = it.minutes > 0 ? it.minutes : '';
-  formItem.health.value = it.health > 0 ? it.health : 3;
-  $('#level-out').value = it.level; $('#health-out').value = formItem.health.value;
-  updateCostAsks();
+  $('#btn-save-item').textContent = id ? 'Salvar' : 'Criar';
+  $('#presets-box').hidden = !!id || !!preset;
+  $('#presets').innerHTML = presetHtml();
+  $('#presets-box').hidden ||= !$('#presets').children.length;
+  fillItemForm(it);
+  formItem.querySelector('details.more').open = false;
   $('#btn-delete-item').hidden = !id;
   dlgItem.showModal();
 }
 $('#fab').onclick = () => currentView === 'metas' ? openGoal() : openItem();
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-preset]'); if (!b) return;
+  const p = PRESETS[+b.dataset.preset];
+  if (dlgItem.open) { fillItemForm({ level: 3, why: '', ...p }); $('#presets-box').hidden = true; }
+  else openItem(null, p);
+});
 
 formItem.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
-  const f = formItem;
+  const f = formItem, kind = f.kind.value, bad = KINDS[kind].bad;
   const data = {
-    emoji: f.emoji.value.trim(), name: f.name.value.trim(), kind: f.kind.value,
-    level: +f.level.value, goal: f.goal.value, unit: f.unit.value.trim() || 'vez',
-    cost: f.usesMoney.checked ? (parseFloat(f.cost.value) || 0) : 0,
-    minutes: f.usesTime.checked ? (parseFloat(f.minutes.value) || 0) : 0,
-    health: f.usesEnergy.checked ? +f.health.value : 0,
+    emoji: f.emoji.value.trim() || '⭐', name: f.name.value.trim(), kind,
+    level: +f.level.value, goal: bad ? 'reduzir' : 'aumentar', unit: f.unit.value.trim() || 'vez',
+    cost: parseFloat(f.cost.value) || 0,
+    minutes: parseFloat(f.minutes.value) || 0,
+    health: bad ? +f.health.value : 0,
     limit: null, why: f.why.value.trim(),
   };
   if (editingId) Object.assign(item(editingId), data);
   else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
   save(); render();
+  if (!editingId) toast(`${data.emoji} ${data.name} criado! Toque em +1 sempre que acontecer.`);
 };
 
 $('#btn-delete-item').onclick = () => {
@@ -299,12 +333,12 @@ function openDetail(id) {
   const max = Math.max(1, ...bars);
 
   const logs = logsOf(id).sort((a, b) => b.ts - a.ts).slice(0, 30);
-  const healthTxt = it.health ? `Energia/saúde 🔋 ${it.health}/5` : '';
+  const healthTxt = it.health ? `faz mal: ${['', '🙂', '😐', '😕', '😣', '😵'][it.health]}` : '';
 
   $('#detail-body').innerHTML = `
     <div style="--k: var(--${it.kind})">
       <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
-      <p class="muted"><span class="badge">${KINDS[it.kind].label}</span> · nível ${it.level}/5 · objetivo: ${GOALS[it.goal]}${healthTxt ? ' · ' + healthTxt : ''}</p>
+      <p class="muted"><span class="badge">${KINDS[it.kind].label}</span>${healthTxt ? ' · ' + healthTxt : ''}</p>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
       <div class="kpis">
         <div class="stat"><b>${num(w.qty)}</b><small>${esc(it.unit)} em 7 dias</small></div>
@@ -433,7 +467,7 @@ function renderStats() {
     <div class="panel">
       <h2>🔋 Energia e saúde</h2>
       <div class="big-number">${num(harmTotal)} <small class="muted">pontos de desgaste</small></div>
-      <p class="muted">Quantidade × quanto drena sua energia × nível do vício. Quanto menor, melhor.</p>
+      <p class="muted">Sobe a cada vez que você registra algo que te faz mal (e mais ainda quando faz muito mal). Quanto menor, melhor.</p>
       ${bar(harm, 'score', num)}
     </div>
     <div class="panel">

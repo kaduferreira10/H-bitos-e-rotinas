@@ -243,3 +243,25 @@ textarea { resize: vertical; }
 .cost-types span { display: block; text-align: center; padding: 10px 4px; border-radius: 12px; background: var(--surface); border: 2px solid var(--surface-2); color: var(--text); font-size: 13px; line-height: 1.6; cursor: pointer; }
 .cost-types input:checked + span { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 15%, var(--surface)); }
 .range-labels { display: flex; justify-content: space-between; }
+
+/* Formulário simplificado */
+.presets { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+#presets-box .presets { justify-content: flex-start; }
+.preset { background: var(--surface); border: 1px solid var(--surface-2); border-radius: 999px; padding: 8px 12px; cursor: pointer; font-size: 14px; color: var(--text); }
+.preset.bad { border-color: color-mix(in srgb, var(--vicio) 45%, var(--surface-2)); }
+.preset.good { border-color: color-mix(in srgb, var(--habito) 45%, var(--surface-2)); }
+.preset:active { transform: scale(.96); }
+#presets-box p { margin: 0 0 8px; font-size: 14px; }
+.choice { border: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.choice legend { font-size: 14px; color: var(--muted); margin-bottom: 6px; padding: 0; }
+.choice input { display: none; }
+.choice span { display: grid; place-items: center; text-align: center; gap: 2px; padding: 10px 6px; border-radius: 12px; background: var(--surface); border: 2px solid var(--surface-2); color: var(--text); cursor: pointer; }
+.choice small { color: var(--muted); font-size: 11px; }
+.choice input:checked + span { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 15%, var(--surface)); }
+.kinds { grid-template-columns: 1fr 1fr; }
+.kinds b { font-size: 14px; }
+.harm { grid-template-columns: repeat(5, 1fr); }
+.harm span { font-size: 26px; padding: 8px 2px; min-height: 64px; }
+.more summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 4px 0; }
+.more[open] { display: grid; gap: 12px; }
+#cards-empty p { margin: 8px 0 14px; }

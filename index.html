@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=9">
-  <script src="theme.js?v=9"></script>
+  <link rel="stylesheet" href="styles.css?v=10">
+  <script src="theme.js?v=10"></script>
 </head>
 <body>
   <header class="topbar">
@@ -42,9 +42,11 @@
       <div class="summary" id="today-summary"></div>
       <div class="filters" id="filters"></div>
       <div id="cards" class="cards"></div>
-      <p class="empty" id="cards-empty" hidden>
-        Nenhum card ainda. Toque em <strong>＋</strong> para criar o primeiro vício, hábito ou rotina.
-      </p>
+      <div class="empty" id="cards-empty" hidden>
+        <p>👋 <b>Vamos começar!</b><br>O que você quer acompanhar?</p>
+        <div class="presets" id="presets-empty"></div>
+        <p class="muted">ou toque em <b>＋</b> para criar o seu</p>
+      </div>
     </section>
 
     <!-- METAS -->
@@ -106,7 +108,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.5</p>
+      <p class="muted center">Hábitos e Rotinas · v0.6</p>
     </section>
   </main>
 
@@ -124,56 +126,58 @@
   <dialog id="dlg-item">
     <form method="dialog" id="form-item">
       <h2 id="dlg-item-title">Novo card</h2>
+
+      <div id="presets-box">
+        <p class="muted">Toque numa sugestão ou crie o seu do zero:</p>
+        <div class="presets" id="presets"></div>
+      </div>
+
       <div class="row">
-        <label class="w-emoji">Ícone<input name="emoji" maxlength="4" value="🍺"></label>
+        <label class="w-emoji">Ícone<input name="emoji" maxlength="4" value="⭐"></label>
         <label class="grow">Nome<input name="name" required placeholder="Ex.: Cerveja, Apostas, Academia"></label>
       </div>
-      <label>Classificação
-        <select name="kind">
-          <option value="vicio">Vício</option>
-          <option value="habito_ruim">Hábito ruim</option>
-          <option value="habito">Hábito bom</option>
-          <option value="rotina">Rotina</option>
-        </select>
-      </label>
-      <label><span>Nível de intensidade: <b><output id="level-out">3</output>/5</b></span>
-        <input type="range" name="level" min="1" max="5" value="3">
-      </label>
-      <label>Objetivo
-        <select name="goal">
-          <option value="parar">Parar</option>
-          <option value="reduzir">Reduzir</option>
-          <option value="manter">Manter</option>
-          <option value="aumentar">Fazer mais</option>
-        </select>
-      </label>
-      <label>Como você conta? <small>(cada toque no +1 vale 1 dessa unidade)</small>
-        <input name="unit" placeholder="vez, lata, aposta, cigarro…" value="vez">
-      </label>
-      <fieldset class="cost-types">
-        <legend>O que isso te custa? <small>(pode marcar mais de um)</small></legend>
-        <label><input type="checkbox" name="usesMoney"><span>💰<br>Dinheiro</span></label>
-        <label><input type="checkbox" name="usesTime"><span>⏱️<br>Tempo</span></label>
-        <label><input type="checkbox" name="usesEnergy"><span>🔋<br>Energia</span></label>
+
+      <fieldset class="choice kinds">
+        <legend>Isso é…</legend>
+        <label><input type="radio" name="kind" value="vicio" checked><span><b>🔴 Vício</b><small>difícil de controlar</small></span></label>
+        <label><input type="radio" name="kind" value="habito_ruim"><span><b>🟠 Hábito ruim</b><small>quero diminuir</small></span></label>
+        <label><input type="radio" name="kind" value="habito"><span><b>🟢 Hábito bom</b><small>quero fazer mais</small></span></label>
+        <label><input type="radio" name="kind" value="rotina"><span><b>🔵 Rotina</b><small>quero fazer todo dia</small></span></label>
       </fieldset>
-      <label id="ask-money" hidden><span>Quanto custa cada <b class="unit-name">vez</b>? (R$)</span>
-        <input name="cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Ex.: 8,00">
+
+      <div class="row">
+        <label class="grow">Custa por vez (R$)<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="opcional"></label>
+        <label class="grow">Tempo por vez (min)<input name="minutes" type="number" step="1" min="0" inputmode="numeric" placeholder="opcional"></label>
+      </div>
+
+      <fieldset class="choice harm" id="harm-box">
+        <legend>Quanto isso te faz mal?</legend>
+        <label><input type="radio" name="health" value="1"><span>🙂<small>pouco</small></span></label>
+        <label><input type="radio" name="health" value="2"><span>😐</span></label>
+        <label><input type="radio" name="health" value="3" checked><span>😕</span></label>
+        <label><input type="radio" name="health" value="4"><span>😣</span></label>
+        <label><input type="radio" name="health" value="5"><span>😵<small>muito</small></span></label>
+      </fieldset>
+
+      <label><span id="why-label">Por que quer mudar? <small>(opcional — aparece no card)</small></span>
+        <input name="why" placeholder="Ex.: quero ter mais saúde e dinheiro">
       </label>
-      <label id="ask-time" hidden><span>Quanto tempo leva cada <b class="unit-name">vez</b>? (minutos)</span>
-        <input name="minutes" type="number" step="1" min="0" inputmode="numeric" placeholder="Ex.: 30">
-      </label>
-      <label id="ask-energy" hidden><span>Quanto isso drena sua energia e saúde? <b><output id="health-out">3</output>/5</b></span>
-        <input type="range" name="health" min="1" max="5" value="3">
-        <span class="range-labels"><small>1 · pouco</small><small>5 · muito</small></span>
-      </label>
-      <label>Por que quero mudar isso?
-        <textarea name="why" rows="2" placeholder="Sua motivação aparece no card como lembrete"></textarea>
-      </label>
+
+      <details class="more">
+        <summary>Mais opções</summary>
+        <label>Como você conta cada vez? <small>(ex.: lata, cigarro, aposta)</small>
+          <input name="unit" placeholder="vez" value="vez">
+        </label>
+        <label><span>Intensidade: <b><output id="level-out">3</output>/5</b> <small>(ordena seus cards)</small></span>
+          <input type="range" name="level" min="1" max="5" value="3">
+        </label>
+      </details>
+
       <div class="actions">
         <button type="button" class="btn danger" id="btn-delete-item" hidden>Excluir</button>
         <span class="grow"></span>
         <button value="cancel" formnovalidate class="btn">Cancelar</button>
-        <button value="save" class="btn primary">Salvar</button>
+        <button value="save" class="btn primary" id="btn-save-item">Criar</button>
       </div>
     </form>
   </dialog>
@@ -268,6 +272,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="app.js?v=9"></script>
+  <script type="module" src="app.js?v=10"></script>
 </body>
 </html>
