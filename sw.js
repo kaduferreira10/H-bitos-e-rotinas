@@ -1,5 +1,5 @@
 // Cache para funcionar offline. Mude a versão ao publicar mudanças.
-const CACHE = 'habitos-v2';
+const CACHE = 'habitos-v3';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'sync.js', 'config.js', 'vendor/neon.js'];
 
 self.addEventListener('install', e => {
