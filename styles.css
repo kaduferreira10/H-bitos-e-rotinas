@@ -543,7 +543,7 @@ h1, h2, h3, .big-number, .impact-main b { letter-spacing: -.02em; }
 .badge { text-transform: none; letter-spacing: 0; font-size: 12px; padding: 2px 9px; }
 .dots { font-size: 8px; letter-spacing: 2px; vertical-align: 1px; opacity: .85; }
 .plus {
-  width: 52px; height: 52px; border-radius: 18px; font-size: 17px; font-weight: 800;
+  width: 54px; height: 54px; border-radius: 50%; font-size: 17px; font-weight: 800;
   background: linear-gradient(145deg, color-mix(in srgb, var(--k) 80%, #fff), var(--k));
   box-shadow: 0 8px 18px -8px var(--k), inset 0 1px 0 rgba(255,255,255,.35);
   transition: transform .12s var(--ease);
@@ -564,7 +564,7 @@ h1, h2, h3, .big-number, .impact-main b { letter-spacing: -.02em; }
 
 .fab {
   right: 20px; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 26px);
-  width: 58px; height: 58px; border-radius: 20px; display: grid; place-items: center;
+  width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
   background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 75%, #fff), var(--primary));
   box-shadow: 0 14px 28px -10px var(--primary), inset 0 1px 0 rgba(255,255,255,.3);
   transition: transform .15s var(--ease);
