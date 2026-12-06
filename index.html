@@ -10,12 +10,12 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=24">
-  <script src="theme.js?v=24"></script>
+  <link rel="stylesheet" href="styles.css?v=25">
+  <script src="theme.js?v=25"></script>
 </head>
 <body>
   <header class="topbar">
-    <h1 id="screen-title">Meus cards</h1>
+    <div class="titles"><small id="screen-sub"></small><h1 id="screen-title">Meus cards</h1></div>
     <span id="sync-dot" class="sync-dot" hidden title=""></span>
   </header>
 
@@ -137,18 +137,18 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.19</p>
+      <p class="muted center">Hábitos e Rotinas · v0.20</p>
     </section>
   </main>
 
-  <button class="fab" id="fab" aria-label="Novo card">＋</button>
+  <button class="fab" id="fab" aria-label="Novo card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 
   <nav class="tabbar" id="tabbar">
-    <button data-view="cards" class="active"><span>🗂️</span>Cards</button>
-    <button data-view="metas"><span>🎯</span>Metas</button>
-    <button data-view="diario"><span>📓</span>Diário</button>
-    <button data-view="resumo"><span>📊</span>Resumo</button>
-    <button data-view="ajustes"><span>⚙️</span>Ajustes</button>
+    <button data-view="cards" class="active"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg></span>Cards</button>
+    <button data-view="metas"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></svg></span>Metas</button>
+    <button data-view="diario"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10.5 5 8 4.5 4 4.5v14c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-14c-4 0-6.5.5-8 2z"/><path d="M12 6.5v14"/></svg></span>Diário</button>
+    <button data-view="resumo"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="6" width="3" height="11" rx="1"/><rect x="15.5" y="9" width="3" height="8" rx="1"/></svg></span>Resumo</button>
+    <button data-view="ajustes"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span>Ajustes</button>
   </nav>
 
   <!-- Modal: criar/editar card -->
@@ -380,6 +380,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=24"></script>
+  <script type="module" src="app.js?v=25"></script>
 </body>
 </html>

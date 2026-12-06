@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=24';
+import * as sync from './sync.js?v=25';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -185,6 +185,7 @@ function go(view) {
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   $('#screen-title').textContent = TITLES[view];
+  $('#screen-sub').textContent = view === 'cards' ? new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
   $('#fab').hidden = view !== 'cards' && view !== 'metas';
   $('#fab').setAttribute('aria-label', view === 'metas' ? 'Nova meta' : 'Novo card');
   $('#tabbar').hidden = view === 'login';
