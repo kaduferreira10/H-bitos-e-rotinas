@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=23';
+import * as sync from './sync.js?v=24';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -12,16 +12,46 @@ const KINDS = {
 const GOALS = { parar: 'Parar', reduzir: 'Reduzir', manter: 'Manter', aumentar: 'Fazer mais' };
 const MOODS = ['', '😞', '😕', '😐', '🙂', '😄'];
 
+const CORRUPT_KEY = 'habitos-rotinas:corrompido';     // cópia dos dados que não puderam ser lidos
+const AUTO_PREFIX = 'habitos-rotinas:auto-';          // cópias automáticas diárias
+const SNAP_KEY = 'habitos-rotinas:snapshot';
+const emptyState = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [] });
+let loadProblem = false;
 let state = load();
 
 function load() {
+  const raw = localStorage.getItem(STORE_KEY);
+  if (raw == null) return emptyState();
   try {
-    const d = JSON.parse(localStorage.getItem(STORE_KEY));
+    const d = JSON.parse(raw);
     if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [], moods: d.moods || [] };
-  } catch (_) { /* dados corrompidos: começa vazio */ }
-  return { items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [] };
+    throw new Error('formato inesperado');
+  } catch (_) {
+    // Dados danificados: guarda uma cópia do que estava lá (nada é jogado fora) e
+    // esquece a cópia de comparação da nuvem, para a sincronização juntar em vez de apagar.
+    try { localStorage.setItem(CORRUPT_KEY, JSON.stringify({ at: Date.now(), raw })); } catch { /* sem espaço */ }
+    localStorage.removeItem(SNAP_KEY);
+    loadProblem = true;
+    return emptyState();
+  }
 }
-function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); sync.schedule(); }
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  catch { toast('⚠️ Não foi possível salvar neste aparelho (sem espaço?). Exporte um backup.'); }
+  sync.schedule();
+}
+
+/* Cópias automáticas: uma por dia, com o estado de quando o app foi aberto; guarda as 5 mais novas. */
+const localDay = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const autoKeys = () => Object.keys(localStorage).filter(k => k.startsWith(AUTO_PREFIX)).sort().reverse();
+function autoBackup() {
+  if (loadProblem || !state.items.length) return;
+  const key = AUTO_PREFIX + localDay();
+  if (localStorage.getItem(key)) return;
+  try { localStorage.setItem(key, JSON.stringify(state)); } catch { return; }
+  autoKeys().slice(5).forEach(k => localStorage.removeItem(k));
+}
+autoBackup();
 let checkingGoals = false;
 function afterChange() { if (!checkingGoals) { checkingGoals = true; try { checkGoals(); } finally { checkingGoals = false; } } }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -169,7 +199,7 @@ function render() {
   if (currentView === 'metas') renderGoals();
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') { renderForecast(); renderStats(); }
-  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderReminders(); }
+  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderReminders(); renderBackups(); renderLock(); }
 }
 
 /* ================= Cards ================= */
@@ -678,6 +708,7 @@ formItem.onsubmit = e => {
 $('#btn-delete-item').onclick = () => {
   const it = item(editingId);
   if (!confirm(`Excluir "${it.name}" e todos os seus registros?`)) return;
+  sync.allowWipe();
   state.items = state.items.filter(i => i.id !== editingId);
   state.logs = state.logs.filter(l => l.itemId !== editingId);
   state.moods = state.moods.filter(m => m.itemId !== editingId);
@@ -1607,8 +1638,138 @@ $('#input-import').onchange = async e => {
   } catch { alert('Arquivo de backup inválido.'); }
   e.target.value = '';
 };
+/* ---------- Cópias automáticas e dados danificados ---------- */
+function renderBackups() {
+  const keys = autoKeys();
+  $('#auto-backups').innerHTML = keys.length ? `
+    <h3 style="margin:14px 0 4px">Cópias automáticas deste aparelho</h3>
+    <p class="muted small" style="margin:0 0 4px">Uma por dia, de quando o app foi aberto. Use se algo sumir.</p>
+    ${keys.map(k => {
+      let info = ''; try { const d = JSON.parse(localStorage.getItem(k)); info = `${d.items.length} cards · ${d.logs.length} registros`; } catch { info = 'ilegível'; }
+      const [y, m, d] = k.slice(AUTO_PREFIX.length).split('-');
+      return `<div class="bk-row"><span>${d}/${m}/${y}<br><small class="muted">${info}</small></span><button class="btn" data-restore="${k}">Restaurar</button></div>`;
+    }).join('')}` : '';
+  $$('[data-restore]').forEach(b => b.onclick = () => {
+    let d; try { d = JSON.parse(localStorage.getItem(b.dataset.restore)); } catch { return alert('Esta cópia está ilegível.'); }
+    if (!confirm('Voltar todos os dados para esta cópia? O que foi feito depois dela será substituído' + (sync.user ? ', inclusive na nuvem.' : '.'))) return;
+    sync.allowWipe();
+    state = { ...emptyState(), ...d };
+    save(); render(); toast('Cópia restaurada');
+  });
+  let bad = null; try { bad = JSON.parse(localStorage.getItem(CORRUPT_KEY)); } catch { /* ignora */ }
+  $('#corrupt-box').hidden = !bad;
+  if (bad) {
+    $('#corrupt-box').innerHTML = `⚠️ Em ${new Date(bad.at).toLocaleDateString('pt-BR')} os dados salvos neste aparelho estavam danificados e não puderam ser lidos.
+      ${sync.user ? 'Seus dados foram recuperados da nuvem.' : 'Se tiver uma cópia automática ou um backup, restaure acima.'} Guardamos o conteúdo danificado, caso precise dele.
+      <div class="row"><button class="btn" id="corrupt-dl">⬇️ Baixar conteúdo danificado</button><button class="btn" id="corrupt-drop">Descartar</button></div>`;
+    $('#corrupt-dl').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bad.raw], { type: 'text/plain' }));
+      a.download = 'habitos-dados-danificados.txt'; a.click();
+    };
+    $('#corrupt-drop').onclick = () => { if (confirm('Descartar o conteúdo danificado?')) { localStorage.removeItem(CORRUPT_KEY); renderBackups(); } };
+  }
+}
+
+/* ================= Bloqueio com PIN ================= */
+// Uma tela de bloqueio protege contra quem pega o celular desbloqueado. O PIN é guardado
+// só como hash (PBKDF2), nunca o número em si.
+const PIN_KEY = 'habitos-rotinas:pin';
+const LOCK_AFTER = [[0, 'Sempre que sair do app'], [60, 'Depois de 1 minuto fora'], [300, 'Depois de 5 minutos fora']];
+const pinConf = () => { try { return JSON.parse(localStorage.getItem(PIN_KEY)); } catch { return null; } };
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function pinHash(pin, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), c => c.charCodeAt(0)), iterations: 150000 }, key, 256);
+  return b64(bits);
+}
+const dlgLock = $('#dlg-lock');
+const WAIT_KEY = 'habitos-rotinas:pin-wait'; // tentativas erradas sobrevivem a recarregar a página
+let pinBuf = '', lockMode = null, firstPin = '', lockedAt = 0, hiddenAt = 0;
+let { failCount = 0, waitUntil = 0 } = (() => { try { return JSON.parse(localStorage.getItem(WAIT_KEY)) || {}; } catch { return {}; } })();
+const saveWait = () => localStorage.setItem(WAIT_KEY, JSON.stringify({ failCount, waitUntil }));
+dlgLock.addEventListener('cancel', e => { if (lockMode === 'unlock') e.preventDefault(); });
+function pinDots() { $$('#pin-dots i').forEach((d, i) => d.classList.toggle('on', i < pinBuf.length)); }
+function lockMsg(m) { $('#lock-msg').textContent = m || ' '; }
+function openLock(mode) {
+  lockMode = mode; pinBuf = ''; firstPin = ''; pinDots(); lockMsg('');
+  $('#lock-title').textContent = mode === 'unlock' ? 'Digite seu PIN' : 'Crie um PIN de 4 números';
+  $('#lock-cancel').style.visibility = mode === 'unlock' ? 'hidden' : 'visible';
+  $('#lock-forgot').hidden = mode !== 'unlock';
+  if (!dlgLock.open) dlgLock.showModal();
+}
+function lockNow() { if (pinConf() && !dlgLock.open) { lockedAt = Date.now(); openLock('unlock'); } }
+async function pinDone() {
+  const pin = pinBuf; pinBuf = '';
+  if (lockMode === 'unlock') {
+    if (Date.now() < waitUntil) { lockMsg(`Aguarde ${Math.ceil((waitUntil - Date.now()) / 1000)}s`); pinDots(); return; }
+    const c = pinConf();
+    if (c && await pinHash(pin, c.salt) === c.hash) { failCount = 0; waitUntil = 0; localStorage.removeItem(WAIT_KEY); dlgLock.close(); return; }
+    failCount++;
+    if (failCount >= 5) { waitUntil = Date.now() + 30000; failCount = 0; lockMsg('Muitas tentativas. Aguarde 30 segundos.'); }
+    else lockMsg('PIN incorreto');
+    saveWait();
+    $('#pin-dots').classList.remove('shake'); void $('#pin-dots').offsetWidth; $('#pin-dots').classList.add('shake');
+    if (navigator.vibrate) navigator.vibrate(120);
+  } else if (!firstPin) {
+    firstPin = pin; $('#lock-title').textContent = 'Repita o PIN'; lockMsg('');
+  } else if (pin !== firstPin) {
+    firstPin = ''; $('#lock-title').textContent = 'Crie um PIN de 4 números'; lockMsg('Os PINs não conferem. Tente de novo.');
+  } else {
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    const old = pinConf();
+    localStorage.setItem(PIN_KEY, JSON.stringify({ salt, hash: await pinHash(pin, salt), after: old?.after ?? 60 }));
+    dlgLock.close(); toast('🔒 PIN ativado'); renderLock();
+  }
+  pinDots();
+}
+$$('#keypad [data-k]').forEach(b => b.onclick = () => {
+  const k = b.dataset.k;
+  if (k === 'cancel') { if (lockMode !== 'unlock') dlgLock.close(); return; }
+  if (k === 'del') { pinBuf = pinBuf.slice(0, -1); pinDots(); return; }
+  if (pinBuf.length >= 4) return;
+  pinBuf += k; pinDots();
+  if (pinBuf.length === 4) setTimeout(pinDone, 120);
+});
+document.addEventListener('keydown', e => {
+  if (!dlgLock.open) return;
+  if (/^\d$/.test(e.key)) $(`#keypad [data-k="${e.key}"]`).click();
+  if (e.key === 'Backspace') $('#keypad [data-k="del"]').click();
+});
+$('#lock-forgot').onclick = async () => {
+  const msg = sync.user
+    ? 'Para entrar sem o PIN, os dados deste aparelho serão apagados e você sai da conta. Ao entrar de novo, tudo volta da nuvem. Continuar?'
+    : 'Sem conta na nuvem, esquecer o PIN significa APAGAR todos os dados deste aparelho (só um backup exportado pode recuperá-los). Continuar?';
+  if (!confirm(msg)) return;
+  if (sync.user) { try { await sync.signOut(); } catch { /* offline */ } }
+  Object.keys(localStorage).filter(k => k.startsWith('habitos-rotinas:') && !k.endsWith(':theme')).forEach(k => localStorage.removeItem(k));
+  location.reload();
+};
+document.addEventListener('visibilitychange', () => {
+  const c = pinConf(); if (!c) return;
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); if (!c.after) lockNow(); }
+  else if (hiddenAt && Date.now() - hiddenAt >= c.after * 1000) lockNow();
+});
+function renderLock() {
+  const c = pinConf();
+  $('#lock-status').textContent = c
+    ? 'Ativado. O app pede o PIN ao abrir e quando você volta para ele.'
+    : 'Peça um PIN de 4 números para abrir o app. Útil se outras pessoas usam seu celular.';
+  $('#lock-controls').innerHTML = c ? `
+    <label>Bloquear<select id="lock-after">${LOCK_AFTER.map(([v, l]) => `<option value="${v}" ${c.after === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <button class="btn block" id="lock-change">Mudar PIN</button>
+    <button class="btn block" id="lock-off">Desativar PIN</button>` : '<button class="btn primary block" id="lock-on">🔒 Criar PIN</button>';
+  if (c) {
+    $('#lock-after').onchange = e => { localStorage.setItem(PIN_KEY, JSON.stringify({ ...pinConf(), after: +e.target.value })); toast('Salvo'); };
+    $('#lock-change').onclick = () => openLock('set');
+    $('#lock-off').onclick = () => { if (confirm('Desativar o PIN?')) { localStorage.removeItem(PIN_KEY); renderLock(); toast('PIN desativado'); } };
+  } else $('#lock-on').onclick = () => openLock('set');
+}
+lockNow(); // ao abrir o app
+
 $('#btn-reset').onclick = () => {
   if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
+  sync.allowWipe();
   state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; state.moods = []; save(); go('cards');
 };
 
@@ -1628,6 +1789,7 @@ function renderAccount() {
 }
 
 const syncHooks = {
+  onRecovered: () => setTimeout(() => toast('☁️ Os dados deste aparelho estavam incompletos. Recuperamos tudo da nuvem.'), 1500),
   getState: () => state,
   setState: s => {
     state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [], moods: s.moods || [] };
@@ -1694,6 +1856,14 @@ $('#btn-logout').onclick = async () => {
   if (sync.enabled) {
     const u = await sync.init(syncHooks);
     if (!u) go('login'); else { $('#sync-dot').hidden = false; render(); refreshPushSubscription(); }
+  }
+  if (loadProblem && sync.user) setTimeout(() => toast('☁️ Os dados deste aparelho estavam danificados. Recuperamos tudo da nuvem.'), 2000);
+  if (loadProblem && !sync.user) {
+    setTimeout(() => {
+      if (autoKeys().length && confirm('Os dados salvos neste aparelho estavam danificados. Quer restaurar a cópia automática mais recente?')) {
+        go('ajustes'); $('#auto-backups [data-restore]')?.click();
+      } else if (!autoKeys().length) alert('Os dados salvos neste aparelho estavam danificados. Guardamos o conteúdo em Ajustes → Backup. Se tiver um backup exportado, importe-o lá.');
+    }, 400);
   }
   if (location.hash === '#lembrete' && currentView !== 'login') { history.replaceState(null, '', location.pathname); fromReminder(); }
 })();

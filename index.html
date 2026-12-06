@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=23">
-  <script src="theme.js?v=23"></script>
+  <link rel="stylesheet" href="styles.css?v=24">
+  <script src="theme.js?v=24"></script>
 </head>
 <body>
   <header class="topbar">
@@ -125,12 +125,19 @@
         <label class="btn block">⬆️ Importar backup
           <input type="file" id="input-import" accept="application/json" hidden>
         </label>
+        <div id="auto-backups"></div>
+        <div id="corrupt-box" hidden></div>
+      </div>
+      <div class="panel" id="panel-lock">
+        <h2>🔒 Bloqueio com PIN</h2>
+        <p class="muted" id="lock-status"></p>
+        <div id="lock-controls"></div>
       </div>
       <div class="panel">
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.18.1</p>
+      <p class="muted center">Hábitos e Rotinas · v0.19</p>
     </section>
   </main>
 
@@ -215,6 +222,23 @@
         <button value="save" class="btn primary" id="btn-save-item">Criar</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Bloqueio com PIN -->
+  <dialog id="dlg-lock" class="lock">
+    <div class="lock-inner">
+      <div class="lock-icon">🔒</div>
+      <h2 id="lock-title">Digite seu PIN</h2>
+      <p class="muted" id="lock-msg">&nbsp;</p>
+      <div class="pin-dots" id="pin-dots"><i></i><i></i><i></i><i></i></div>
+      <div class="keypad" id="keypad">
+        <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
+        <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
+        <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button>
+        <button type="button" data-k="cancel" class="small" id="lock-cancel">Cancelar</button><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Apagar">⌫</button>
+      </div>
+      <button type="button" class="linkish" id="lock-forgot">Esqueci o PIN</button>
+    </div>
   </dialog>
 
   <!-- Modal: registro rápido (valor ou tempo) -->
@@ -356,6 +380,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=23"></script>
+  <script type="module" src="app.js?v=24"></script>
 </body>
 </html>

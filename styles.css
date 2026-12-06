@@ -433,3 +433,29 @@ dialog .panel.impact, dialog .panel.sim { padding: 12px; }
   max-width: calc(100vw - 32px); width: max-content; overflow: visible; }
 .toast[popover]:not(:popover-open) { display: none; }
 .toast { display: flex; align-items: center; gap: 12px; }
+
+/* Cópias automáticas e dados danificados */
+.bk-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--muted) 15%, transparent); font-size: 14px; }
+.bk-row:last-child { border-bottom: none; }
+.bk-row .btn { padding: 6px 12px; font-size: 13px; }
+#corrupt-box { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 18%, transparent); font-size: 14px; }
+#corrupt-box .row { display: flex; gap: 8px; margin-top: 8px; }
+/* Bloqueio */
+dialog.lock { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: none; border-radius: 0; padding: 0; background: var(--bg); color: var(--text); inset: 0; }
+dialog.lock::backdrop { background: var(--bg); }
+.lock-inner { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; }
+.lock-icon { font-size: 44px; }
+.lock-inner h2 { margin: 4px 0 0; }
+.lock-inner p { min-height: 20px; margin: 0; text-align: center; }
+.pin-dots { display: flex; gap: 16px; margin: 14px 0 22px; }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); }
+.pin-dots i.on { background: var(--primary); border-color: var(--primary); }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.keypad { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px; }
+.keypad button { height: 72px; border-radius: 50%; border: none; background: var(--surface); color: var(--text); font-size: 26px; cursor: pointer; }
+.keypad button.small { font-size: 13px; background: none; }
+.keypad button[data-k="del"] { background: none; }
+.keypad button:active { background: var(--surface-2); }
+#lock-forgot { margin-top: 18px; }
+.keypad button:focus:not(:focus-visible) { outline: none; }

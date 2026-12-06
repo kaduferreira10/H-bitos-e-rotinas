@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=23';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=24';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -70,6 +70,11 @@ const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /doe
 const UPSERT_ORDER = ['items', 'logs', 'moods', 'reflections', 'goals', 'reminders'];
 const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'items'];
 
+let wipeAllowed = false;
+/** O app chama antes de uma exclusão total feita de propósito (apagar tudo, excluir o último card, restaurar cópia). */
+export function allowWipe() { wipeAllowed = true; }
+const isEmpty = st => !(st.items?.length || st.logs?.length || st.reflections?.length);
+
 let client = null;
 let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
@@ -84,7 +89,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=23');
+    const { createClient } = await import('./vendor/neon.js?v=24');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -187,6 +192,17 @@ async function push() {
     const snap = readSnap();
     if (!snap) return; // ainda não baixou do servidor; pull() cuida disso
     const cur = clone(app.getState());
+    if (isEmpty(cur) && !isEmpty(snap) && !wipeAllowed) {
+      // O aparelho ficou vazio sem o usuário pedir (dados locais perdidos ou danificados).
+      // Em vez de apagar tudo na nuvem, esquece a cópia de comparação e baixa os dados de volta.
+      localStorage.removeItem(SNAP_KEY);
+      busy = false;
+      status('sync', 'Recuperando seus dados da nuvem…');
+      app.onRecovered?.();
+      await pull();
+      return;
+    }
+    wipeAllowed = false;
     const { ups, dels, count } = diff(snap, cur);
     if (!count) { status('ok'); return; }
     status('sync', `Enviando ${count} alteração(ões)…`);
