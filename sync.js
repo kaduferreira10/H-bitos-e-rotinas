@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=27';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=28';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -50,6 +50,12 @@ const TABLES = {
     toRow: r => ({ id: r.id, hora: r.hora, dias: r.dias, texto: r.texto, ativo: r.ativo, tz: r.tz }),
     fromRow: r => ({ id: r.id, hora: String(r.hora).slice(0, 5), dias: r.dias || [], texto: r.texto || '', ativo: r.ativo, tz: r.tz }),
   },
+  challenges: {
+    name: 'hab_desafios',
+    optional: true, // até o SQL ser rodado, os desafios ficam só no aparelho
+    toRow: c => ({ id: c.id, card_id: c.itemId, dias: c.days, inicio: iso(c.startedAt), encerrado_em: iso(c.endedAt) }),
+    fromRow: r => ({ id: r.id, itemId: r.card_id, days: +r.dias, startedAt: Date.parse(r.inicio), endedAt: ms(r.encerrado_em) }),
+  },
 };
 function iso(t) { return t == null ? null : new Date(t).toISOString(); }
 function ms(t) { return t == null ? null : Date.parse(t); }
@@ -67,8 +73,8 @@ const readPending = () => {
 const stripMissing = r => { const o = { ...r }; for (const c of missingCols) delete o[c]; return o; };
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['items', 'logs', 'moods', 'reflections', 'goals', 'reminders'];
-const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'items'];
+const UPSERT_ORDER = ['items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges'];
+const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'items'];
 
 let wipeAllowed = false;
 /** O app chama antes de uma exclusão total feita de propósito (apagar tudo, excluir o último card, restaurar cópia). */
@@ -80,7 +86,7 @@ let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
 export let user = null;
 
-const empty = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [] });
+const empty = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [], challenges: [] });
 const readSnap = () => { try { return JSON.parse(localStorage.getItem(SNAP_KEY)); } catch { return null; } };
 const writeSnap = s => localStorage.setItem(SNAP_KEY, JSON.stringify(s));
 const clone = s => JSON.parse(JSON.stringify(s));
@@ -89,7 +95,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=27');
+    const { createClient } = await import('./vendor/neon.js?v=28');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;

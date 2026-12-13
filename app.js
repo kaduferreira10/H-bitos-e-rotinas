@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=27';
+import * as sync from './sync.js?v=28';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -15,7 +15,7 @@ const MOODS = ['', '😞', '😕', '😐', '🙂', '😄'];
 const CORRUPT_KEY = 'habitos-rotinas:corrompido';     // cópia dos dados que não puderam ser lidos
 const AUTO_PREFIX = 'habitos-rotinas:auto-';          // cópias automáticas diárias
 const SNAP_KEY = 'habitos-rotinas:snapshot';
-const emptyState = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [] });
+const emptyState = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [], challenges: [] });
 let loadProblem = false;
 let state = load();
 
@@ -24,7 +24,7 @@ function load() {
   if (raw == null) return emptyState();
   try {
     const d = JSON.parse(raw);
-    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [], moods: d.moods || [] };
+    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [], moods: d.moods || [], challenges: d.challenges || [] };
     throw new Error('formato inesperado');
   } catch (_) {
     // Dados danificados: guarda uma cópia do que estava lá (nada é jogado fora) e
@@ -53,7 +53,7 @@ function autoBackup() {
 }
 autoBackup();
 let checkingGoals = false;
-function afterChange() { if (!checkingGoals) { checkingGoals = true; try { checkGoals(); } finally { checkingGoals = false; } } }
+function afterChange() { if (!checkingGoals) { checkingGoals = true; try { checkGoals(); checkChallenges(); } finally { checkingGoals = false; } } }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ================= Utilidades ================= */
@@ -178,7 +178,7 @@ function toast(msg, undo) {
 }
 
 /* ================= Navegação ================= */
-const TITLES = { login: 'Hábitos e Rotinas', cards: 'Meus cards', metas: 'Metas e recompensas', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
+const TITLES = { login: 'Hábitos e Rotinas', cards: 'Meus cards', metas: 'Metas e desafios', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
 let currentView = 'cards';
 function go(view) {
   currentView = view;
@@ -197,7 +197,7 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 function render() {
   afterChange();
   if (currentView === 'cards') { renderCheckin(); renderRoutine(); renderCards(); renderReminderBanner(); }
-  if (currentView === 'metas') renderGoals();
+  if (currentView === 'metas') { renderChallenges(); renderGoals(); }
   if (currentView === 'diario') renderReflections();
   if (currentView === 'resumo') { renderForecast(); renderStats(); }
   if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderReminders(); renderBackups(); renderLock(); }
@@ -262,6 +262,7 @@ function renderCards() {
       <div class="card-meta">
         ${metaMain}
         ${streakTxt}
+        ${chChip(it)}
         ${state.goals.filter(g => g.itemId === it.id && !g.claimedAt).map(g => `<span class="goal-chip">🎯 ${esc(g.rewardEmoji || '🎁')} ${Math.floor(goalProgress(g).pct)}%</span>`).join('')}
       </div>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
@@ -716,6 +717,7 @@ $('#btn-delete-item').onclick = () => {
   state.reflections.forEach(r => { if (r.itemId === editingId) r.itemId = null; });
   state.goals = state.goals.filter(g => g.itemId !== editingId);
   state.reminders = state.reminders.filter(r => remItem(r) !== editingId);
+  state.challenges = state.challenges.filter(c => c.itemId !== editingId);
   save(); dlgItem.close(); render();
 };
 
@@ -793,6 +795,7 @@ function openDetail(id) {
         <div class="stat"><b>${fmtMin(m.minutes)}</b><small>de tempo em 30 dias</small></div>
         <div class="stat"><b>${fmtMin(days >= 7 ? all.minutes / days * 365 : m.minutes / 30 * 365)}</b><small>projeção em 1 ano</small></div>` : ''}
       </div>
+      ${chDetailHtml(it)}
       ${isBad(it) ? '' : `<div class="card-rem" id="card-rem">${cardRemHtml(it)}</div>`}
       <h3>Últimos 14 dias</h3>
       <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
@@ -1420,6 +1423,192 @@ $('#btn-delete-goal').onclick = () => {
   save(); dlgGoal.close(); render();
 };
 
+/* ================= Desafios ================= */
+// "30 dias sem X" (vícios e hábitos ruins) ou "30 dias seguidos de Y" (hábitos bons e rotina).
+// O resultado é calculado a partir dos registros: se um registro for desfeito, o desafio volta ao normal.
+const CH_DAYS = [7, 21, 30, 60, 90];
+const CH_SEEN = 'habitos-rotinas:desafios-vistos';
+const challenge = id => state.challenges.find(c => c.id === id);
+const chTitle = (c, it = item(c.itemId)) => it ? `${c.days} dias ${isBad(it) ? 'sem' : 'de'} ${it.emoji} ${it.name}` : `${c.days} dias`;
+const shortDate = t => new Date(t).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '');
+
+/** Situação de um desafio: ativo, concluido, falhou ou desistiu, com o que aconteceu em cada dia. */
+function chStatus(c) {
+  const it = item(c.itemId);
+  if (!it) return { status: 'desistiu', cells: [], done: 0, day: 0 };
+  const start = startOfDay(c.startedAt);
+  const idx = t => Math.round((startOfDay(t) - start) / DAY);
+  const now = c.endedAt ? Math.min(Date.now(), c.endedAt) : Date.now();
+  const today = idx(now), bad = isBad(it), N = c.days;
+  const logs = logsOf(it.id).filter(l => (bad ? l.ts >= c.startedAt : l.ts >= start) && idx(l.ts) < N && l.ts <= now);
+  let fail = null; const doneDays = new Set();
+  if (bad) { if (logs.length) { const first = logs.reduce((a, b) => (a.ts < b.ts ? a : b)); fail = { day: idx(first.ts), ts: first.ts }; } }
+  else {
+    for (const l of logs) doneDays.add(idx(l.ts));
+    for (let i = 0; i < Math.min(today, N); i++) if (!doneDays.has(i)) { fail = { day: i, ts: start + i * DAY }; break; }
+  }
+  let status, done;
+  if (fail) { status = 'falhou'; done = bad ? fail.day : [...doneDays].filter(d => d < fail.day).length; }
+  else if (bad ? today >= N : doneDays.size >= N) { status = 'concluido'; done = N; }
+  else { status = 'ativo'; done = bad ? Math.max(0, Math.min(today, N)) : doneDays.size; }
+  if (status === 'ativo' && c.endedAt) status = 'desistiu';
+  const cells = Array.from({ length: N }, (_, i) => {
+    if (fail && i === fail.day) return 'fail';
+    if (fail && i > fail.day) return 'off';
+    if (bad) return i < today || status === 'concluido' ? 'ok' : i === today ? 'today' : 'future';
+    return doneDays.has(i) ? 'ok' : i === today ? 'today' : 'future';
+  });
+  const endsAt = start + (N - 1) * DAY;
+  return { status, cells, done, day: Math.min(today + 1, N), fail, notStarted: today < 0, endsAt, todayDone: !bad && doneDays.has(today), bad };
+}
+
+/** Comemora quando um desafio termina e avisa (com calma) quando ele para. */
+function checkChallenges() {
+  let seen; try { seen = JSON.parse(localStorage.getItem(CH_SEEN)) || {}; } catch { seen = {}; }
+  let changed = false;
+  for (const c of state.challenges) {
+    if (c.endedAt) continue;
+    const st = chStatus(c).status, before = seen[c.id];
+    if (before === st) continue;
+    seen[c.id] = st; changed = true;
+    if (before !== 'ativo') continue; // só avisa mudanças vistas acontecendo
+    if (st === 'concluido') setTimeout(() => celebrate(`🏆 Desafio concluído: ${chTitle(c)}!`), 600);
+    if (st === 'falhou') setTimeout(() => {
+      const s2 = chStatus(c); if (s2.status !== 'falhou' || c.endedAt) return; // registro desfeito: nada a avisar
+      toast(`🏁 O desafio "${chTitle(c)}" parou no dia ${s2.fail.day + 1}. Tudo bem: recomeçar faz parte.`);
+    }, 3800);
+  }
+  if (changed) localStorage.setItem(CH_SEEN, JSON.stringify(seen));
+}
+
+function chChip(it) {
+  const c = state.challenges.find(x => x.itemId === it.id && !x.endedAt);
+  if (!c) return '';
+  const s = chStatus(c);
+  return `<span class="goal-chip">${s.status === 'concluido' ? '🏆 desafio concluído' : s.status === 'falhou' ? '🏁 desafio parou' : s.notStarted ? '🏁 desafio começa amanhã' : `🏁 dia ${s.day}/${c.days}`}</span>`;
+}
+
+function chHtml(c) {
+  const it = item(c.itemId), s = chStatus(c);
+  if (!it) return '';
+  const left = c.days - s.done;
+  const msg = {
+    ativo: () => s.notStarted ? `Começa ${shortDate(c.startedAt)}. Você consegue!`
+      : s.bad ? `🧘 ${s.done} ${s.done === 1 ? 'dia limpo' : 'dias limpos'} até agora · faltam ${left}.`
+      : s.todayDone ? `✅ Hoje já foi! Faltam ${left} ${left === 1 ? 'dia' : 'dias'}.` : `⏳ Falta marcar hoje · ${s.done} de ${c.days} feitos.`,
+    concluido: () => `🏆 Você completou os ${c.days} dias!`,
+    falhou: () => s.bad ? `Parou no dia ${s.fail.day + 1} (${shortDate(s.fail.ts)}), depois de ${s.done} ${s.done === 1 ? 'dia limpo' : 'dias limpos'}. Recomeçar faz parte.`
+      : `Parou no dia ${s.fail.day + 1} (${shortDate(s.fail.ts)} ficou sem marcar), depois de ${s.done} ${s.done === 1 ? 'dia' : 'dias'}. Recomeçar faz parte.`,
+    desistiu: () => 'Desafio encerrado.',
+  }[s.status]();
+  const acts = s.status === 'ativo'
+    ? `${!s.bad && !s.todayDone && !s.notStarted ? `<button type="button" class="btn primary" data-ch-act="mark" data-ch="${c.id}">✅ Marcar hoje</button>` : ''}
+       <button type="button" class="linkish ch-quit" data-ch-act="quit" data-ch="${c.id}">Desistir</button>`
+    : `<button type="button" class="btn primary" data-ch-act="again" data-ch="${c.id}">🔁 ${s.status === 'concluido' ? 'Fazer de novo' : 'Recomeçar'}</button>
+       <button type="button" class="btn" data-ch-act="archive" data-ch="${c.id}">Arquivar</button>`;
+  return `
+  <article class="challenge st-${s.status}" style="--k: ${cardColor(it)}">
+    <div class="ch-head">
+      <span class="ch-emoji">${s.status === 'concluido' ? '🏆' : esc(it.emoji)}</span>
+      <div style="min-width:0">
+        <div class="name">${c.days} dias ${s.bad ? 'sem' : 'de'} ${esc(it.name)}</div>
+        <small class="muted">${s.status === 'ativo' && !s.notStarted ? `Dia ${s.day} de ${c.days} · ` : ''}${shortDate(c.startedAt)} → ${shortDate(s.endsAt)}</small>
+      </div>
+      <b class="ch-count">${s.done}<small>/${c.days}</small></b>
+    </div>
+    <div class="ch-grid" style="--cols:${Math.min(c.days, c.days > 30 ? 15 : 10)}" aria-label="${s.done} de ${c.days} dias">${s.cells.map(x => `<i class="${x}"></i>`).join('')}</div>
+    <p class="ch-msg">${msg}</p>
+    <div class="ch-acts">${acts}</div>
+  </article>`;
+}
+
+function chDetailHtml(it) {
+  const c = state.challenges.find(x => x.itemId === it.id && !x.endedAt);
+  return `<div class="ch-detail">${c ? chHtml(c)
+    : `<button type="button" class="btn block ch-new" data-ch-act="new" data-item="${it.id}">🏁 Criar um desafio${isBad(it) ? ` · dias sem ${esc(it.name.toLowerCase())}` : ''}</button>`}</div>`;
+}
+
+function chResult(c) {
+  const s = chStatus(c);
+  return s.status === 'concluido' ? `🏆 concluído` : s.status === 'falhou' ? `parou no dia ${s.fail.day + 1}` : `encerrado no dia ${Math.max(1, s.day)}`;
+}
+
+function renderChallenges() {
+  const box = $('#challenges'); if (!box) return;
+  const cur = state.challenges.filter(c => !c.endedAt && item(c.itemId)).sort((a, b) => b.startedAt - a.startedAt);
+  const old = state.challenges.filter(c => c.endedAt && item(c.itemId)).sort((a, b) => b.endedAt - a.endedAt);
+  const won = old.filter(c => chStatus(c).status === 'concluido').length;
+  box.innerHTML = `
+    <div class="ch-section-head"><h2>🏁 Desafios</h2><button type="button" class="btn" data-ch-act="new">＋ Novo desafio</button></div>
+    ${cur.length ? `<div class="list">${cur.map(chHtml).join('')}</div>`
+      : `<p class="muted ch-empty">Desafie-se: <b>30 dias sem</b> um vício ou <b>30 dias seguidos</b> de um hábito bom. Você escolhe quantos dias.</p>`}
+    ${old.length ? `<details class="ch-old"><summary>Desafios anteriores (${old.length}${won ? ` · ${won} concluído${won === 1 ? '' : 's'}` : ''})</summary>
+      ${old.map(c => `<div class="log-row"><span>${esc(chTitle(c))}<br><small class="muted">${shortDate(c.startedAt)} → ${shortDate(c.endedAt)} · ${chResult(c)}</small></span></div>`).join('')}
+    </details>` : ''}`;
+}
+
+/* ---------- Criar desafio ---------- */
+const dlgCh = $('#dlg-challenge'), formCh = $('#form-challenge');
+function chDaysValue() { const v = formCh.days.value; return v === 'outro' ? Math.round(+formCh.custom.value || 0) : +v; }
+function updateChPreview() {
+  const it = item(formCh.itemId.value), n = chDaysValue();
+  $('#ch-custom-wrap').hidden = formCh.days.value !== 'outro';
+  if (!it || n < 1) { $('#ch-preview').textContent = ''; return; }
+  const start = formCh.start.value === 'amanha' ? startOfDay() + DAY : startOfDay();
+  const end = start + (n - 1) * DAY;
+  $('#ch-preview').innerHTML = isBad(it)
+    ? `<b>${n} dias sem ${esc(it.emoji)} ${esc(it.name)}</b>, de ${shortDate(start)} a ${shortDate(end)}.<br>Se você registrar uma recaída, o desafio para e você pode recomeçar.`
+    : `<b>${n} dias seguidos de ${esc(it.emoji)} ${esc(it.name)}</b>, de ${shortDate(start)} a ${shortDate(end)}.<br>Marque pelo menos uma vez por dia. Se um dia passar em branco, o desafio para.`;
+}
+function openChallenge(itemId) {
+  if (!state.items.length) { toast('Crie um card primeiro.'); return; }
+  const busy = new Set(state.challenges.filter(c => !c.endedAt && chStatus(c).status === 'ativo').map(c => c.itemId));
+  const order = Object.keys(KINDS);
+  const items = [...state.items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  formCh.itemId.innerHTML = items.map(i => `<option value="${i.id}" ${busy.has(i.id) ? 'disabled' : ''}>${esc(i.emoji)} ${esc(i.name)}${busy.has(i.id) ? ' (já tem desafio)' : ''}</option>`).join('');
+  const first = items.find(i => !busy.has(i.id));
+  formCh.itemId.value = itemId && !busy.has(itemId) ? itemId : first?.id || '';
+  formCh.days.value = '30'; formCh.custom.value = ''; formCh.start.value = 'hoje';
+  updateChPreview();
+  dlgCh.showModal();
+}
+formCh.addEventListener('input', updateChPreview);
+formCh.addEventListener('change', updateChPreview);
+formCh.onsubmit = e => {
+  if (e.submitter?.value !== 'save') return;
+  const n = chDaysValue(), it = item(formCh.itemId.value);
+  if (!it) { e.preventDefault(); toast('Escolha um card.'); return; }
+  if (!(n >= 2 && n <= 365)) { e.preventDefault(); toast('Escolha de 2 a 365 dias.'); formCh.custom.focus(); return; }
+  const startedAt = formCh.start.value === 'amanha' ? startOfDay() + DAY : Date.now();
+  const c = { id: uid(), itemId: it.id, days: n, startedAt, endedAt: null };
+  for (const o of state.challenges) if (o.itemId === it.id && !o.endedAt) o.endedAt = Date.now(); // o anterior (concluído ou parado) vai para o histórico
+  state.challenges.push(c);
+  save(); render(); if (dlgDetail.open) openDetail(detailId);
+  toast(`🏁 Desafio criado: ${chTitle(c)}. Bora!`);
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-ch-act]'); if (!b) return;
+  e.stopPropagation();
+  const act = b.dataset.chAct, c = b.dataset.ch && challenge(b.dataset.ch);
+  const refresh = () => { save(); render(); if (dlgDetail.open) openDetail(detailId); };
+  if (act === 'new') return openChallenge(b.dataset.item || (dlgDetail.open ? detailId : null));
+  if (!c) return;
+  if (act === 'mark') { quickLog(c.itemId); if (dlgDetail.open) openDetail(detailId); return; }
+  if (act === 'quit') {
+    if (!confirm(`Desistir do desafio "${chTitle(c)}"? Ele vai para os desafios anteriores.`)) return;
+    c.endedAt = Date.now(); refresh();
+    toast('Desafio encerrado', () => { c.endedAt = null; refresh(); });
+    return;
+  }
+  if (act === 'archive') { c.endedAt = Date.now(); refresh(); return; }
+  if (act === 'again') {
+    c.endedAt = Date.now();
+    const n = { id: uid(), itemId: c.itemId, days: c.days, startedAt: Date.now(), endedAt: null };
+    state.challenges.push(n); refresh();
+    toast(`🔁 Recomeçou: ${chTitle(n)}. Dia 1!`);
+  }
+}, true);
+
 /* ================= Lembretes diários ================= */
 const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -1706,7 +1895,7 @@ $('#input-import').onchange = async e => {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.items)) throw new Error();
     if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || []; state.reminders = d.reminders || []; state.moods = d.moods || [];
+    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || []; state.reminders = d.reminders || []; state.moods = d.moods || []; state.challenges = d.challenges || [];
     save(); toast('Backup importado'); go('cards');
   } catch { alert('Arquivo de backup inválido.'); }
   e.target.value = '';
@@ -1843,7 +2032,7 @@ lockNow(); // ao abrir o app
 $('#btn-reset').onclick = () => {
   if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
   sync.allowWipe();
-  state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; state.moods = []; save(); go('cards');
+  state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; state.moods = []; state.challenges = []; save(); go('cards');
 };
 
 /* ================= Conta / sincronização ================= */
@@ -1865,7 +2054,7 @@ const syncHooks = {
   onRecovered: () => setTimeout(() => toast('☁️ Os dados deste aparelho estavam incompletos. Recuperamos tudo da nuvem.'), 1500),
   getState: () => state,
   setState: s => {
-    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [], moods: s.moods || [] };
+    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [], moods: s.moods || [], challenges: s.challenges || [] };
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     render();
   },

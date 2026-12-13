@@ -635,3 +635,38 @@ dialog h2 { font-size: 22px; font-weight: 800; }
 .card-rem .rem-days-text { display: none; }
 .card-rem .rem-time { flex: 1; min-width: 0; }
 .card-rem .days { gap: 4px; }
+
+/* Desafios */
+.challenges { margin-bottom: 22px; }
+.ch-section-head { display: flex; justify-content: space-between; align-items: center; margin: 2px 2px 12px; }
+.ch-section-head h2, .goals-title { margin: 0; font-size: 19px; font-weight: 800; }
+.goals-title { margin: 6px 2px 12px; }
+.ch-section-head .btn { padding: 8px 14px; font-size: 14px; }
+.ch-empty { margin: 0 2px 4px; }
+.challenge { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; box-shadow: var(--shadow);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--k) 10%, var(--surface)) 0%, var(--surface) 60%); }
+.ch-head { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+.ch-emoji { width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; font-size: 24px; background: color-mix(in srgb, var(--k) 16%, transparent); }
+.ch-head .name { font-weight: 700; font-size: 16px; line-height: 1.25; }
+.ch-count { font-size: 24px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; }
+.ch-count small { font-size: 14px; color: var(--muted); font-weight: 600; }
+.ch-grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 4px; }
+.ch-grid i { aspect-ratio: 1; border-radius: 6px; background: color-mix(in srgb, var(--text) 8%, transparent); max-height: 26px; }
+.ch-grid i.ok { background: var(--ok); }
+.ch-grid i.today { box-shadow: inset 0 0 0 2px var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.ch-grid i.fail { background: var(--danger); }
+.ch-grid i.off { opacity: .35; }
+.ch-msg { margin: 0; font-size: 14px; }
+.ch-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ch-acts .ch-quit { margin-left: auto; color: var(--muted); }
+.st-concluido { box-shadow: 0 0 0 2px var(--ok), var(--shadow); }
+.st-falhou .ch-count { color: var(--muted); }
+.ch-old { margin-top: 12px; }
+.ch-old summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 2px; }
+.ch-detail { margin: 14px 0 4px; }
+.ch-detail .btn.block { margin: 0; }
+.ch-days { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.ch-days span { font-size: 18px; font-weight: 800; padding: 8px 2px; line-height: 1.1; }
+.ch-days small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+.ch-preview { margin: 0; font-size: 14px; color: var(--muted); }
+.ch-preview b { color: var(--text); }
