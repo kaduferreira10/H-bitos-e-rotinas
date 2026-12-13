@@ -620,3 +620,18 @@ dialog h2 { font-size: 22px; font-weight: 800; }
 .theme-opt { border-radius: 16px; }
 .keypad button { background: var(--surface); border: 1px solid var(--line); }
 .mcol .bar { border-radius: 6px 6px 2px 2px; }
+
+/* Lembrete do card (hábitos bons e rotina) */
+.card-rem { margin: 14px 0 4px; padding: 14px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); display: grid; gap: 8px; }
+.card-rem-head { display: flex; justify-content: space-between; align-items: center; }
+.card-rem h3 { margin: 0; }
+.card-rem .btn.block { margin: 0; }
+.card-rem .small { margin: 0; }
+.card-rem .reminder { background: var(--surface-2); }
+.card-rem .push-status { margin: 0; font-size: 13px; }
+.rem-card { flex: 1; font-size: 14px; font-weight: 600; }
+.btn.pulse { animation: pulse 1.2s ease 3; }
+.card-rem, .card-rem .reminder { min-width: 0; }
+.card-rem .rem-days-text { display: none; }
+.card-rem .rem-time { flex: 1; min-width: 0; }
+.card-rem .days { gap: 4px; }

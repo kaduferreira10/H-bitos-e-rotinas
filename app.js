@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=26';
+import * as sync from './sync.js?v=27';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -715,6 +715,7 @@ $('#btn-delete-item').onclick = () => {
   state.moods = state.moods.filter(m => m.itemId !== editingId);
   state.reflections.forEach(r => { if (r.itemId === editingId) r.itemId = null; });
   state.goals = state.goals.filter(g => g.itemId !== editingId);
+  state.reminders = state.reminders.filter(r => remItem(r) !== editingId);
   save(); dlgItem.close(); render();
 };
 
@@ -792,6 +793,7 @@ function openDetail(id) {
         <div class="stat"><b>${fmtMin(m.minutes)}</b><small>de tempo em 30 dias</small></div>
         <div class="stat"><b>${fmtMin(days >= 7 ? all.minutes / days * 365 : m.minutes / 30 * 365)}</b><small>projeção em 1 ano</small></div>` : ''}
       </div>
+      ${isBad(it) ? '' : `<div class="card-rem" id="card-rem">${cardRemHtml(it)}</div>`}
       <h3>Últimos 14 dias</h3>
       <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
       <div class="bars-labels">${labels.map(l => `<span>${l}</span>`).join('')}</div>
@@ -807,7 +809,7 @@ function openDetail(id) {
       </div>
     </div>`;
   $('#btn-log-detail').onclick = () => (impactOf(it) === 'dinheiro' || impactOf(it) === 'tempo' ? openQuick(id) : quickLog(id));
-  if (isBad(it)) bindReduction(it);
+  if (isBad(it)) bindReduction(it); else bindCardRem(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
     const log = state.logs.find(l => l.id === b.dataset.delLog), moods = state.moods.filter(m => m.logId === log.id);
     state.logs = state.logs.filter(l => l !== log); state.moods = state.moods.filter(m => m.logId !== log.id); save(); render(); openDetail(id);
@@ -1518,7 +1520,7 @@ async function renderReminders() {
       </div>
       <div class="days">${WEEKDAYS.map((d, i) => `<button type="button" class="day ${r.dias.includes(i) ? 'on' : ''}" data-day="${i}" aria-label="${WEEKDAY_NAMES[i]}">${d}</button>`).join('')}</div>
       <div class="rem-bottom">
-        <input class="rem-text" value="${esc(r.texto)}" placeholder="Mensagem do lembrete">
+        ${remItem(r) ? `<span class="rem-card">${remLabel(r)}</span>` : `<input class="rem-text" value="${esc(r.texto)}" placeholder="Mensagem do lembrete">`}
         <button type="button" class="del" aria-label="Apagar lembrete">🗑️</button>
       </div>
     </div>`).join('') || '<p class="muted">Nenhum lembrete ainda. Escolha um abaixo:</p>';
@@ -1529,7 +1531,7 @@ async function renderReminders() {
     const commit = () => { save(); renderReminders(); };
     $('.rem-time', el).onchange = e => { if (e.target.value) { r.hora = e.target.value; commit(); } };
     $('.rem-on', el).onchange = e => { r.ativo = e.target.checked; commit(); };
-    $('.rem-text', el).onchange = e => { r.texto = e.target.value.trim(); save(); };
+    if ($('.rem-text', el)) $('.rem-text', el).onchange = e => { r.texto = e.target.value.trim(); save(); };
     $$('.day', el).forEach(b => b.onclick = () => {
       const d = +b.dataset.day;
       r.dias = r.dias.includes(d) ? r.dias.filter(x => x !== d) : [...r.dias, d].sort();
@@ -1562,8 +1564,77 @@ async function enableMoodReminder() {
   if (await pushState() === 'on') toast('🔔 Às 21h o app vai perguntar do seu humor. Dá para mudar o horário aqui.');
 }
 
-/** Veio de um lembrete: abre os cards com o check-in em destaque. */
-function fromReminder() {
+/* ---------- Lembrete de um card (hábitos bons e rotina) ---------- */
+// O id guarda o card ("c:<card>:<único>"): assim o envio sabe de qual card é e pula se já foi feito hoje.
+const remItem = r => (r.id.startsWith('c:') ? r.id.split(':')[1] : null);
+const remLabel = r => { const it = item(remItem(r)); return it ? `${esc(it.emoji)} ${esc(it.name)}` : 'Card excluído'; };
+const cardRemText = it => `${it.emoji} ${it.name}: ainda não marcado hoje. Toque para marcar ✅`;
+let cardPush = null; // estado das notificações, para a tela do card
+
+function cardRemHtml(it) {
+  const rems = state.reminders.filter(r => remItem(r) === it.id).sort((a, b) => a.hora.localeCompare(b.hora));
+  const head = `<div class="card-rem-head"><h3>🔔 Lembrete</h3>${rems.length ? `<button type="button" class="linkish" id="rem-add">＋ Outro horário</button>` : ''}</div>`;
+  if (!sync.enabled || !sync.user) return `${head}<p class="muted small">Entre na sua conta (em Ajustes) para receber um aviso no celular na hora de ${esc(it.name.toLowerCase())}.</p>`;
+  if (!rems.length) return `${head}<p class="muted small">Receba um aviso no celular na hora de fazer. Se você já marcou no dia, o aviso não vem.</p>
+    <button type="button" class="btn block" id="rem-add">🔔 Lembrar de ${esc(it.name.toLowerCase())}</button>`;
+  return `${head}
+    ${rems.map(r => `
+    <div class="reminder ${r.ativo ? '' : 'off'}" data-crem="${r.id}">
+      <div class="rem-top">
+        <input type="time" class="rem-time" value="${r.hora}" aria-label="Horário">
+        <span class="muted rem-days-text">${daysText(r.dias)}</span>
+        <label class="switch" aria-label="Ligado"><input type="checkbox" class="rem-on" ${r.ativo ? 'checked' : ''}><span></span></label>
+        <button type="button" class="del" aria-label="Apagar lembrete">🗑️</button>
+      </div>
+      <div class="days">${WEEKDAYS.map((d, i) => `<button type="button" class="day ${r.dias.includes(i) ? 'on' : ''}" data-day="${i}" aria-label="${WEEKDAY_NAMES[i]}">${d}</button>`).join('')}</div>
+    </div>`).join('')}
+    <p class="muted small">Se você já marcou no dia, o aviso não vem.</p>
+    ${cardPush && cardPush !== 'on' ? `<p class="push-status ${cardPush}">${cardPush === 'denied' ? 'As notificações estão bloqueadas neste celular. Veja como liberar em Ajustes.' : cardPush === 'unsupported' ? 'Este navegador não recebe notificações. No Android, use o Chrome.' : 'As notificações ainda não estão ativadas neste celular.'}</p>
+      ${cardPush === 'off' ? '<button type="button" class="btn block primary" id="rem-push">🔔 Ativar notificações</button>' : ''}` : ''}`;
+}
+
+function bindCardRem(it) {
+  const box = $('#card-rem'); if (!box) return;
+  const redraw = () => { save(); box.innerHTML = cardRemHtml(it); bindCardRem(it); };
+  $('#rem-add', box)?.addEventListener('click', () => {
+    const others = state.reminders.filter(r => remItem(r) === it.id);
+    const hora = others.length ? String((+others.at(-1).hora.slice(0, 2) + 3) % 24).padStart(2, '0') + ':00' : it.kind === 'rotina' ? '08:00' : '19:00';
+    state.reminders.push({ id: `c:${it.id}:${uid()}`, hora, dias: [0, 1, 2, 3, 4, 5, 6], texto: cardRemText(it), ativo: true,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
+    redraw();
+    toast(`🔔 Lembrete às ${hora}. Toque no horário para mudar.`);
+  });
+  $('#rem-push', box)?.addEventListener('click', async e => {
+    e.target.disabled = true;
+    try { await enablePush(); toast('✅ Notificações ativadas neste celular.'); } catch (err) { toast(err.message); }
+    cardPush = await pushState(); redraw();
+  });
+  $$('[data-crem]', box).forEach(el => {
+    const r = reminder(el.dataset.crem);
+    $('.rem-time', el).onchange = e => { if (e.target.value) { r.hora = e.target.value; redraw(); } };
+    $('.rem-on', el).onchange = e => { r.ativo = e.target.checked; redraw(); };
+    $$('.day', el).forEach(b => b.onclick = () => {
+      const d = +b.dataset.day;
+      r.dias = r.dias.includes(d) ? r.dias.filter(x => x !== d) : [...r.dias, d].sort();
+      redraw();
+    });
+    $('.del', el).onclick = () => {
+      state.reminders = state.reminders.filter(x => x !== r); redraw();
+      toast('Lembrete apagado', () => { state.reminders.push(r); redraw(); });
+    };
+  });
+  // descobre (uma vez) se as notificações estão ligadas, para avisar na tela do card
+  if (cardPush === null && sync.user && state.reminders.some(r => remItem(r) === it.id)) pushState().then(st => { cardPush = st; if (box.isConnected && st !== 'on') redraw(); });
+}
+
+/** Veio de um lembrete: abre o card do aviso, ou os cards com o check-in em destaque. */
+function fromReminder(hash = '') {
+  const cardId = /^#?card=(.+)$/.exec(hash)?.[1];
+  if (cardId && item(cardId)) {
+    go('cards'); openDetail(cardId);
+    const b = $('#btn-log-detail'); b?.classList.add('pulse');
+    return;
+  }
   go('cards');
   const box = $('#checkin');
   if (!todayCheckin() && box && !box.hidden) {
@@ -1571,8 +1642,9 @@ function fromReminder() {
     box.classList.remove('pulse'); void box.offsetWidth; box.classList.add('pulse');
   }
 }
-navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'lembrete') fromReminder(); });
-window.addEventListener('hashchange', () => { if (location.hash === '#lembrete') { history.replaceState(null, '', location.pathname); fromReminder(); } });
+const REM_HASH = /^#(lembrete|card=.+)$/;
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'lembrete') fromReminder(e.data.hash); });
+window.addEventListener('hashchange', () => { const h = location.hash; if (REM_HASH.test(h)) { history.replaceState(null, '', location.pathname); fromReminder(h); } });
 
 $('#btn-push').onclick = async () => {
   const b = $('#btn-push'); b.disabled = true;
@@ -1866,7 +1938,7 @@ $('#btn-logout').onclick = async () => {
       } else if (!autoKeys().length) alert('Os dados salvos neste aparelho estavam danificados. Guardamos o conteúdo em Ajustes → Backup. Se tiver um backup exportado, importe-o lá.');
     }, 400);
   }
-  if (location.hash === '#lembrete' && currentView !== 'login') { history.replaceState(null, '', location.pathname); fromReminder(); }
+  if (REM_HASH.test(location.hash) && currentView !== 'login') { const h = location.hash; history.replaceState(null, '', location.pathname); fromReminder(h); }
 })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

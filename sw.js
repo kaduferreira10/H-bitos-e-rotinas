@@ -1,6 +1,6 @@
 // Cache para funcionar offline. Mude a versão ao publicar mudanças.
-const CACHE = 'habitos-v26';
-const FILES = ['./', 'index.html', 'styles.css?v=26', 'app.js?v=26', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=26', 'sync.js?v=26', 'config.js?v=26', 'vendor/neon.js?v=26'];
+const CACHE = 'habitos-v27';
+const FILES = ['./', 'index.html', 'styles.css?v=27', 'app.js?v=27', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=27', 'sync.js?v=27', 'config.js?v=27', 'vendor/neon.js?v=27'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -27,13 +27,14 @@ self.addEventListener('push', e => {
   e.waitUntil(self.registration.showNotification(d.title || 'Hábitos e Rotinas', {
     body: d.body || 'Como foi seu dia? Toque para registrar.',
     icon: 'icon-192.png', badge: 'badge-96.png', tag: d.tag || 'lembrete',
-    data: { url: d.url || './' },
+    data: { url: d.url || './', hash: d.hash || 'lembrete' },
   }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    for (const c of list) if ('focus' in c) { c.postMessage({ type: 'lembrete' }); return c.focus(); }
-    return self.clients.openWindow((e.notification.data?.url || './').split('#')[0] + '#lembrete');
+    const hash = e.notification.data?.hash || 'lembrete';
+    for (const c of list) if ('focus' in c) { c.postMessage({ type: 'lembrete', hash: '#' + hash }); return c.focus(); }
+    return self.clients.openWindow((e.notification.data?.url || './').split('#')[0] + '#' + hash);
   }));
 });

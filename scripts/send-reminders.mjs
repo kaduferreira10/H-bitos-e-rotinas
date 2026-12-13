@@ -51,14 +51,36 @@ async function moodDoneToday(r) {
   }
 }
 
+// Lembrete de um card (hábito bom ou rotina): o id é "c:<card>:<único>".
+// Não avisa se o card já foi marcado hoje; o texto usa o nome atual do card.
+async function cardReminder(r) {
+  const cardId = r.id.startsWith('c:') ? r.id.split(':')[1] : null;
+  if (!cardId) return null;
+  const [c] = await sql`select emoji, name from hab_cards where id = ${cardId} and user_id = ${r.user_id}`;
+  if (!c) return { skip: 'card excluído' };
+  const [done] = await sql`
+    select 1 from hab_registros
+    where card_id = ${cardId} and user_id = ${r.user_id}
+      and (ts at time zone ${r.tz})::date = (now() at time zone ${r.tz})::date
+    limit 1`;
+  if (done) return { skip: 'já feito hoje' };
+  return { body: `${c.emoji || '🔔'} ${c.name}: ainda não marcado hoje. Toque para marcar ✅`, hash: 'card=' + cardId };
+}
+
 for (const r of due) {
   if (await moodDoneToday(r)) {
     await sql`update hab_lembretes set last_sent = ${r.hoje} where id = ${r.id}`;
     console.log(`Lembrete ${r.id}: humor já marcado hoje, pulado.`);
     continue;
   }
+  const card = await cardReminder(r);
+  if (card?.skip) {
+    await sql`update hab_lembretes set last_sent = ${r.hoje} where id = ${r.id}`;
+    console.log(`Lembrete ${r.id}: ${card.skip}, pulado.`);
+    continue;
+  }
   const subs = await sql`select endpoint, p256dh, auth from hab_push_inscricoes where user_id = ${r.user_id}`;
-  const payload = JSON.stringify({ title: 'Hábitos e Rotinas', body: r.texto || DEFAULT_TEXT, url: APP_URL, tag: 'lembrete-' + r.id });
+  const payload = JSON.stringify({ title: 'Hábitos e Rotinas', body: card?.body || r.texto || DEFAULT_TEXT, url: APP_URL, hash: card?.hash, tag: 'lembrete-' + r.id });
   let sent = 0;
   for (const s of subs) {
     try {
