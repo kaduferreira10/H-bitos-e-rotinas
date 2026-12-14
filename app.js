@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=28';
+import * as sync from './sync.js?v=29';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -167,10 +167,12 @@ function placeToast(t, keepOpen = false) {
   }
 }
 
-function toast(msg, undo) {
+function toast(msg, undo, extra) {
   const t = $('#toast');
-  t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button>Desfazer</button>' : '');
-  if (undo) $('button', t).onclick = () => { undo(); t.classList.remove('show'); try { t.hidePopover?.(); } catch { } };
+  t.innerHTML = `<span>${esc(msg)}</span>` + (extra ? `<button class="t-extra">${esc(extra.label)}</button>` : '') + (undo ? '<button class="t-undo">Desfazer</button>' : '');
+  const hide = () => { t.classList.remove('show'); try { t.hidePopover?.(); } catch { } };
+  if (undo) $('.t-undo', t).onclick = () => { undo(); hide(); };
+  if (extra) $('.t-extra', t).onclick = () => { hide(); extra.fn(); };
   placeToast(t); // por cima e tocável, mesmo com uma janela aberta
   t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
   clearTimeout(toastTimer);
@@ -292,9 +294,61 @@ function quickLog(id) {
   if (navigator.vibrate) navigator.vibrate(15);
   if (dlgDetail.open) openDetail(id);
   if (imp) askMood(log); // a janela abre antes do aviso, para o "Desfazer" ficar visível
-  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); if (dlgDetail.open) openDetail(id); });
+  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); if (dlgDetail.open) openDetail(id); },
+    imp ? null : { label: '📅 Foi outro dia', fn: () => askWhen(log) });
   render(); // depois do aviso, para a comemoração de meta aparecer por cima
 }
+
+/* ---------- Data do registro (nem sempre se registra no mesmo dia) ---------- */
+const WHEN = [[0, 'Hoje'], [1, 'Ontem'], [2, 'Anteontem']];
+const isoDay = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/** Mesmo horário de agora, no dia escolhido (no passado, nunca no futuro). */
+const tsOnDay = day => Math.min(Date.now(), day + (Date.now() - startOfDay()));
+const whenSuffix = ts => { const n = Math.round((startOfDay() - startOfDay(ts)) / DAY); return n === 0 ? '' : n === 1 ? ' (ontem)' : ` (${new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '')})`; };
+
+/** Mostra Hoje / Ontem / Anteontem / Outro dia. onChange recebe o novo horário. */
+function setupWhen(box, ts = Date.now(), onChange) {
+  const day = startOfDay(ts), ago = Math.round((startOfDay() - day) / DAY);
+  box.dataset.day = day;
+  box.innerHTML = `<p class="trig-title">📅 Quando foi?</p>
+    <div class="presets left when-chips">
+      ${WHEN.map(([n, l]) => `<button type="button" class="preset ${ago === n ? 'on' : ''}" data-ago="${n}">${l}</button>`).join('')}
+      <label class="preset when-other ${ago > 2 ? 'on' : ''}">📅 <span>${ago > 2 ? new Date(day).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '') : 'Outro dia'}</span>
+        <input type="date" class="when-date" max="${isoDay(Date.now())}" value="${isoDay(day)}" aria-label="Escolher a data"></label>
+    </div>`;
+  const pick = d => { setupWhen(box, tsOnDay(d), onChange); onChange?.(tsOnDay(d)); };
+  $$('[data-ago]', box).forEach(b => b.onclick = () => pick(startOfDay() - +b.dataset.ago * DAY));
+  const inp = $('.when-date', box);
+  $('.when-other', box).onclick = e => { if (e.target !== inp) { e.preventDefault(); try { inp.showPicker(); } catch { inp.focus(); } } };
+  inp.onchange = () => {
+    if (!inp.value) return;
+    const [y, m, d] = inp.value.split('-').map(Number), t = new Date(y, m - 1, d).getTime();
+    if (t > startOfDay()) { toast('Escolha hoje ou um dia que já passou.'); return; }
+    pick(t);
+  };
+}
+const whenTs = box => tsOnDay(+box.dataset.day || startOfDay());
+
+/** Muda a data de um registro já feito. */
+function moveLog(log, ts) {
+  if (!state.logs.includes(log)) return;
+  log.ts = ts;
+  save(); render(); if (dlgDetail.open) openDetail(log.itemId);
+}
+
+/** "Foi outro dia": janelinha só para escolher a data de um +1 que acabou de ser feito. */
+const dlgWhen = $('#dlg-when');
+function askWhen(log) {
+  const it = item(log.itemId);
+  $('#when-title').textContent = `${it.emoji} ${it.name}: quando foi?`;
+  setupWhen($('#when-box'), log.ts, ts => { moveLog(log, ts); });
+  dlgWhen.showModal();
+}
+$('#when-ok').onclick = () => {
+  dlgWhen.close();
+  const ts = whenTs($('#when-box'));
+  toast('📅 Data salva' + (whenSuffix(ts) || ' (hoje)'));
+};
 
 /* ---------- Registro rápido: quanto gastou / quanto tempo ---------- */
 const dlgQuick = $('#dlg-quick'), formQuick = $('#form-quick');
@@ -306,6 +360,7 @@ function openQuick(id) {
   $('#quick-label').firstChild.textContent = money_ ? 'Valor (R$)' : 'Tempo (minutos)';
   formQuick.value.step = money_ ? '0.01' : '1';
   formQuick.value.value = ''; formQuick.note.value = '';
+  setupWhen($('#quick-when'));
   renderTrigChips($('#quick-triggers'));
   $$('#form-quick [name=mood]').forEach(r => { r.checked = false; });
   const recent = [...new Set(logsOf(id).sort((a, b) => b.ts - a.ts).map(l => money_ ? l.cost : l.qty).filter(v => v > 0))].slice(0, 3);
@@ -318,13 +373,13 @@ function openQuick(id) {
 formQuick.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
   const it = item(quickId), v = parseFloat(formQuick.value.value) || 0, money_ = impactOf(it) === 'dinheiro';
-  const log = { id: uid(), itemId: quickId, ts: Date.now(), qty: money_ ? 1 : v, cost: money_ ? v : null, note: buildNote(chosenTriggers($('#quick-triggers')), formQuick.note.value.trim()) };
+  const log = { id: uid(), itemId: quickId, ts: whenTs($('#quick-when')), qty: money_ ? 1 : v, cost: money_ ? v : null, note: buildNote(chosenTriggers($('#quick-triggers')), formQuick.note.value.trim()) };
   state.logs.push(log);
   const mood = +($('#form-quick [name=mood]:checked')?.value || 0);
   if (mood) addLogMood(log, mood);
   save();
   if (navigator.vibrate) navigator.vibrate(15);
-  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgDetail.open) openDetail(it.id); });
+  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado${whenSuffix(log.ts)}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgDetail.open) openDetail(it.id); });
   render();
   if (dlgDetail.open) openDetail(it.id);
 };
@@ -447,6 +502,7 @@ function askMood(log) {
   $('#mood-title').textContent = `${it.emoji} ${it.name} registrado`;
   $$('#mood-pick [data-mood]').forEach(b => b.classList.remove('on'));
   renderTrigChips($('#mood-triggers'), logTriggers(log));
+  setupWhen($('#mood-when'), log.ts, ts => moveLog(log, ts));
   $('#mood-close').textContent = 'Pular';
   dlgMood.showModal();
 }
@@ -736,11 +792,13 @@ function openLog(id) {
   formLog.cost.value = '';
   formLog.cost.placeholder = !imp && it.cost ? `${it.cost.toFixed(2)} por ${it.unit}` : '0,00';
   formLog.ts.value = toLocalInput(Date.now());
+  setupWhen($('#log-when'), Date.now(), ts => { formLog.ts.value = toLocalInput(ts); });
   formLog.note.value = '';
   $('#log-trig-box').hidden = !imp;
   renderTrigChips($('#log-triggers'));
   dlgLog.showModal();
 }
+formLog.ts.addEventListener('change', () => { if (formLog.ts.value) setupWhen($('#log-when'), new Date(formLog.ts.value).getTime(), ts => { formLog.ts.value = toLocalInput(ts); }); });
 formLog.onsubmit = e => {
   if (e.submitter?.value !== 'save') return;
   const ts = formLog.ts.value ? new Date(formLog.ts.value).getTime() : Date.now();
@@ -751,7 +809,7 @@ formLog.onsubmit = e => {
     note: buildNote(impactOf(item(loggingId)) ? chosenTriggers($('#log-triggers')) : [], formLog.note.value.trim()),
   });
   save();
-  toast('Registrado');
+  toast('Registrado' + whenSuffix(ts));
   render();
   if (dlgDetail.open) openDetail(loggingId);
 };
@@ -811,7 +869,7 @@ function openDetail(id) {
         </div>`).join('') : '<p class="muted">Nenhum registro ainda.</p>'}
       </div>
     </div>`;
-  $('#btn-log-detail').onclick = () => (impactOf(it) === 'dinheiro' || impactOf(it) === 'tempo' ? openQuick(id) : quickLog(id));
+  $('#btn-log-detail').onclick = () => (impactOf(it) ? quickLog(id) : openLog(id));
   if (isBad(it)) bindReduction(it); else bindCardRem(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
     const log = state.logs.find(l => l.id === b.dataset.delLog), moods = state.moods.filter(m => m.logId === log.id);
