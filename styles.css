@@ -678,3 +678,33 @@ dialog h2 { font-size: 22px; font-weight: 800; }
 .when-other { position: relative; display: inline-flex; gap: 4px; align-items: center; }
 .when-date { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: none; cursor: pointer; }
 .toast .t-extra { color: var(--text); font-weight: 600; }
+
+/* ===== v0.25: ajustes de design ===== */
+/* Rotina recolhível */
+.routine-head { width: 100%; background: none; border: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.routine-head .chev { font-size: 22px; line-height: 1; color: var(--muted); transform: rotate(90deg); transition: transform .2s var(--ease); }
+.routine.collapsed .routine-head .chev { transform: rotate(0deg); }
+.routine.collapsed { padding-bottom: 12px; }
+.routine.collapsed .meter { margin-bottom: 0; }
+.routine-mini { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+/* Detalhe do card: cabeçalho e abas */
+.dt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.dt-head h2 { margin: 0 0 4px; line-height: 1.15; }
+.dt-head p { margin: 0; }
+.dt-head .btn { flex: none; margin-top: 2px; }
+.seg { display: flex; gap: 4px; padding: 4px; margin: 14px 0 12px; border-radius: 14px; background: color-mix(in srgb, var(--text) 7%, transparent); overflow-x: auto; scrollbar-width: none; }
+.seg button { flex: 1 0 auto; border: none; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; padding: 8px 10px; border-radius: 10px; cursor: pointer; white-space: nowrap; transition: background .2s, color .2s; }
+.seg button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+.dt-pane { animation: view-in .22s var(--ease); }
+.dt-pane > :first-child { margin-top: 0; }
+.dt-pane .ch-detail, .dt-pane .card-rem { margin-top: 0; }
+
+/* Registro rápido: sem espaço vazio e data numa linha só */
+#quick-chips:empty { display: none; }
+.when-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.when-chips .preset { padding: 8px 4px; font-size: 13px; text-align: center; justify-content: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail > *, #detail-body > div { min-width: 0; }
+.seg button { flex: 1 1 0; padding: 8px 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dt-pane { min-height: 30vh; }
+.ch-explain { margin: 2px 2px 12px; }

@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=29';
+import * as sync from './sync.js?v=30';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -216,8 +216,14 @@ function renderCards() {
   const spentMonth = bad.reduce((s, i) => s + itemSpend(i.id, ms).cost, 0);
   const yearFcast = bad.reduce((s, i) => s + weeklyCost(i), 0) * 52;
   const timeItems = bad.filter(i => impactOf(i) === 'tempo');
-  const third = timeItems.length
-    ? `<b>${hoursText(timeItems.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0))}</b><small>de tempo no mês</small>`
+  const timeMonth = timeItems.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0);
+  const badIds = new Set(bad.map(i => i.id));
+  const lastBad = state.logs.reduce((m, l) => (badIds.has(l.itemId) && l.ts > m ? l.ts : m), 0);
+  const clean = lastBad ? Math.round((today - startOfDay(lastBad)) / DAY) : 0;
+  const third = timeMonth > 0
+    ? `<b>${hoursText(timeMonth)}</b><small>de tempo no mês</small>`
+    : lastBad
+    ? `<b>${clean === 0 ? 'hoje' : `${clean} ${clean === 1 ? 'dia' : 'dias'}`}</b><small>${clean === 0 ? 'última recaída' : 'sem recaída'}</small>`
     : `<b>${num(bad.reduce((s, i) => s + itemSpend(i.id, ms).count, 0))}</b><small>recaídas no mês</small>`;
   $('#today-summary').innerHTML = `
     <div class="stat"><b>${money(spentMonth)}</b><small>gasto no mês</small></div>
@@ -313,7 +319,7 @@ function setupWhen(box, ts = Date.now(), onChange) {
   box.innerHTML = `<p class="trig-title">📅 Quando foi?</p>
     <div class="presets left when-chips">
       ${WHEN.map(([n, l]) => `<button type="button" class="preset ${ago === n ? 'on' : ''}" data-ago="${n}">${l}</button>`).join('')}
-      <label class="preset when-other ${ago > 2 ? 'on' : ''}">📅 <span>${ago > 2 ? new Date(day).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '') : 'Outro dia'}</span>
+      <label class="preset when-other ${ago > 2 ? 'on' : ''}"><span>${ago > 2 ? new Date(day).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '') : 'Outro dia'}</span>
         <input type="date" class="when-date" max="${isoDay(Date.now())}" value="${isoDay(day)}" aria-label="Escolher a data"></label>
     </div>`;
   const pick = d => { setupWhen(box, tsOnDay(d), onChange); onChange?.(tsOnDay(d)); };
@@ -600,10 +606,23 @@ function renderRoutine() {
     return;
   }
   const done = items.filter(i => doneOn(i.id, today)).length, all = done === items.length, st = routineStreak();
-  box.className = 'panel routine' + (all ? ' complete' : '');
-  box.innerHTML = `
-    <div class="routine-head"><h2>✅ Rotina de hoje</h2><b>${all ? '🎉 ' : ''}${done}/${items.length}</b></div>
-    <div class="meter"><i style="width:${done / items.length * 100}%;background:var(--ok)"></i></div>
+  const collapsed = !box.dataset.adding && (all ? box.dataset.expanded !== '1' : box.dataset.shut === '1');
+  box.className = 'panel routine' + (all ? ' complete' : '') + (collapsed ? ' collapsed' : '');
+  const head = `
+    <button type="button" class="routine-head" id="routine-toggle" aria-expanded="${!collapsed}">
+      <h2>✅ Rotina de hoje</h2><b>${all ? '🎉 ' : ''}${done}/${items.length}</b><span class="chev" aria-hidden="true">›</span>
+    </button>
+    <div class="meter"><i style="width:${done / items.length * 100}%;background:var(--ok)"></i></div>`;
+  const bindToggle = () => $('#routine-toggle').onclick = () => {
+    if (all) box.dataset.expanded = collapsed ? '1' : ''; else box.dataset.shut = collapsed ? '' : '1';
+    renderRoutine();
+  };
+  if (collapsed) {
+    box.innerHTML = head + (all && st ? `<p class="routine-mini">🔥 ${st} dia${st === 1 ? '' : 's'} com a rotina completa</p>` : '');
+    bindToggle();
+    return;
+  }
+  box.innerHTML = `${head}
     ${items.map(i => {
       const d = doneOn(i.id, today);
       return `<div class="check-row ${d ? 'done' : ''}" data-check="${i.id}" role="checkbox" aria-checked="${d}">
@@ -617,6 +636,7 @@ function renderRoutine() {
       <button type="button" class="linkish" id="routine-add">${box.dataset.adding ? 'Pronto' : '＋ Adicionar'}</button>
     </div>
     ${box.dataset.adding ? chips() : ''}`;
+  bindToggle();
   if (box.dataset.adding) bindChips();
   $$('[data-check]', box).forEach(r => r.onclick = e => {
     if (e.target.closest('[data-open]')) return;
@@ -817,7 +837,9 @@ formLog.onsubmit = e => {
 /* ---------- Detalhes ---------- */
 const dlgDetail = $('#dlg-detail');
 let detailId = null;
+let detailTab = 'geral';
 function openDetail(id) {
+  if (!dlgDetail.open || id !== detailId) detailTab = 'geral';
   detailId = id;
   const it = item(id), today = startOfDay();
   const w = sumSince(id, today - 6 * DAY), m = sumSince(id, today - 29 * DAY), all = sumSince(id, 0);
@@ -839,9 +861,21 @@ function openDetail(id) {
 
   $('#detail-body').innerHTML = `
     <div style="--k: ${cardColor(it)}">
-      <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
-      <p class="muted"><span class="badge">${KINDS[it.kind].label}</span>${healthTxt ? ' · ' + healthTxt : ''}</p>
+      <div class="dt-head">
+        <div style="min-width:0">
+          <h2>${esc(it.emoji)} ${esc(it.name)}</h2>
+          <p class="muted"><span class="badge">${KINDS[it.kind].label}</span>${healthTxt ? ' · ' + healthTxt : ''}</p>
+        </div>
+        <button class="btn primary" id="btn-log-detail">＋ Registrar</button>
+      </div>
       ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
+      <div class="seg" role="tablist">
+        ${(isBad(it)
+          ? [['geral', 'Visão geral'], ['registros', `Registros${logsOf(id).length ? ` · ${logsOf(id).length}` : ''}`], ['desafio', '🏁 Desafio']]
+          : [['geral', 'Geral'], ['registros', 'Registros'], ['desafio', 'Desafio'], ['lembrete', 'Lembrete']])
+          .map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${detailTab === k}">${l}</button>`).join('')}
+      </div>
+      <div class="dt-pane" data-pane="geral">
       ${isBad(it) ? badDetailHtml(it) : ''}
       <div class="kpis" ${isBad(it) ? 'hidden' : ''}>
         <div class="stat"><b>${num(w.qty)}</b><small>${esc(it.unit)} em 7 dias</small></div>
@@ -853,22 +887,28 @@ function openDetail(id) {
         <div class="stat"><b>${fmtMin(m.minutes)}</b><small>de tempo em 30 dias</small></div>
         <div class="stat"><b>${fmtMin(days >= 7 ? all.minutes / days * 365 : m.minutes / 30 * 365)}</b><small>projeção em 1 ano</small></div>` : ''}
       </div>
-      ${chDetailHtml(it)}
-      ${isBad(it) ? '' : `<div class="card-rem" id="card-rem">${cardRemHtml(it)}</div>`}
       <h3>Últimos 14 dias</h3>
       <div class="bars">${bars.map(v => `<div style="height:${v / max * 100}%" title="${v}"></div>`).join('')}</div>
       <div class="bars-labels">${labels.map(l => `<span>${l}</span>`).join('')}</div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
-        <h3 style="margin:0">Registros</h3>
-        <button class="btn" id="btn-log-detail">＋ Registrar</button>
       </div>
+      <div class="dt-pane" data-pane="registros">
       <div>${logs.length ? logs.map(l => `
         <div class="log-row">
           <span>${fmtDate(l.ts)} · ${impactOf(it) === 'dinheiro' ? `<b>${brl(l.cost || 0)}</b>` : impactOf(it) === 'tempo' ? `<b>${fmtMin(l.qty)}</b>` : impactOf(it) ? '<b>1 vez</b>' : `<b>${num(l.qty)}</b> ${esc(it.unit)}${logCost(l) ? ` · ${brl(logCost(l))}` : ''}`}${(m => (m ? ` · ${MOODS[m.mood]}` : ''))(state.moods.find(m => m.logId === l.id))}${noteHtml(l)}</span>
           <button class="btn" data-del-log="${l.id}" aria-label="Apagar registro">🗑️</button>
         </div>`).join('') : '<p class="muted">Nenhum registro ainda.</p>'}
       </div>
+      </div>
+      <div class="dt-pane" data-pane="desafio">${chDetailHtml(it)}</div>
+      ${isBad(it) ? '' : `<div class="dt-pane" data-pane="lembrete"><div class="card-rem" id="card-rem">${cardRemHtml(it)}</div></div>`}
     </div>`;
+  const showTab = k => {
+    detailTab = k;
+    $$('#detail-body [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === k));
+    $$('#detail-body [data-pane]').forEach(p => { p.hidden = p.dataset.pane !== k; });
+  };
+  $$('#detail-body [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  showTab($(`#detail-body [data-pane="${detailTab}"]`) ? detailTab : 'geral');
   $('#btn-log-detail').onclick = () => (impactOf(it) ? quickLog(id) : openLog(id));
   if (isBad(it)) bindReduction(it); else bindCardRem(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
@@ -1583,7 +1623,10 @@ function chHtml(c) {
 function chDetailHtml(it) {
   const c = state.challenges.find(x => x.itemId === it.id && !x.endedAt);
   return `<div class="ch-detail">${c ? chHtml(c)
-    : `<button type="button" class="btn block ch-new" data-ch-act="new" data-item="${it.id}">🏁 Criar um desafio${isBad(it) ? ` · dias sem ${esc(it.name.toLowerCase())}` : ''}</button>`}</div>`;
+    : `<p class="muted ch-explain">${isBad(it)
+        ? `Desafie-se a ficar um tempo sem ${esc(it.name.toLowerCase())}: 7, 30, 90 dias ou quantos quiser. Se registrar uma recaída, o desafio para e você pode recomeçar.`
+        : `Desafie-se a fazer ${esc(it.name.toLowerCase())} todos os dias por 7, 30, 90 dias ou quantos quiser. Se um dia passar em branco, o desafio para.`}</p>
+      <button type="button" class="btn block ch-new" data-ch-act="new" data-item="${it.id}">🏁 Criar um desafio${isBad(it) ? ` · dias sem ${esc(it.name.toLowerCase())}` : ''}</button>`}</div>`;
 }
 
 function chResult(c) {
