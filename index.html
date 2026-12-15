@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=30">
-  <script src="theme.js?v=30"></script>
+  <link rel="stylesheet" href="styles.css?v=31">
+  <script src="theme.js?v=31"></script>
 </head>
 <body>
   <header class="topbar">
@@ -50,9 +50,10 @@
       <div class="filters" id="filters"></div>
       <div id="cards" class="cards"></div>
       <div class="empty" id="cards-empty" hidden>
-        <p>👋 <b>Vamos começar!</b><br>O que você quer acompanhar?</p>
+        <p>👋 <b>Vamos começar!</b></p>
+        <button type="button" class="btn primary block" id="btn-welcome">✨ Montar meus cards em 1 minuto</button>
+        <p class="muted">ou escolha um:</p>
         <div class="presets" id="presets-empty"></div>
-        <p class="muted">ou toque em <b>＋</b> para criar o seu</p>
       </div>
     </section>
 
@@ -139,7 +140,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.25</p>
+      <p class="muted center">Hábitos e Rotinas · v0.26</p>
     </section>
   </main>
 
@@ -250,12 +251,15 @@
       <div class="when" id="quick-when"></div>
       <div class="presets left" id="quick-chips"></div>
       <label id="quick-label">Valor (R$)<input name="value" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+      <details class="more-det" id="quick-more">
+      <summary>＋ Como se sente, motivo e nota</summary>
       <fieldset class="moods small-moods">
-        <legend>Como você se sente? (opcional)</legend>
+        <legend>Como você se sente?</legend>
         <label><input type="radio" name="mood" value="1"><span>😞</span></label><label><input type="radio" name="mood" value="2"><span>😕</span></label><label><input type="radio" name="mood" value="3"><span>😐</span></label><label><input type="radio" name="mood" value="4"><span>🙂</span></label><label><input type="radio" name="mood" value="5"><span>😄</span></label>
       </fieldset>
-      <div class="trig-box"><p class="trig-title">⚡ O que levou a isso? <small>(opcional)</small></p><div class="presets left trig-chips" id="quick-triggers"></div></div>
-      <label>Nota (opcional)<input name="note" placeholder="Algo a mais sobre o momento…"></label>
+      <div class="trig-box"><p class="trig-title">⚡ O que levou a isso?</p><div class="presets left trig-chips" id="quick-triggers"></div></div>
+      <label>Nota<input name="note" placeholder="Algo a mais sobre o momento…"></label>
+      </details>
       <div class="actions">
         <span class="grow"></span>
         <button value="cancel" formnovalidate class="btn">Cancelar</button>
@@ -357,6 +361,24 @@
     </form>
   </dialog>
 
+  <!-- Modal: escolher o card (atalhos do ícone do app) -->
+  <dialog id="dlg-pick">
+    <div class="detail">
+      <h2 id="pick-title">Registrar</h2>
+      <div class="pick-list" id="pick-list"></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn" id="pick-close">Fechar</button></div>
+    </div>
+  </dialog>
+
+  <!-- Modal: boas-vindas (primeiro uso) -->
+  <dialog id="dlg-welcome" class="welcome">
+    <div class="detail">
+      <button type="button" class="w-x" id="w-x" aria-label="Fechar">✕</button>
+      <div id="welcome-body"></div>
+      <div class="actions" id="welcome-actions"></div>
+    </div>
+  </dialog>
+
   <!-- Modal: data de um registro feito com +1 -->
   <dialog id="dlg-when">
     <form method="dialog">
@@ -419,6 +441,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=30"></script>
+  <script type="module" src="app.js?v=31"></script>
 </body>
 </html>

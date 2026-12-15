@@ -708,3 +708,48 @@ dialog h2 { font-size: 22px; font-weight: 800; }
 .seg button { flex: 1 1 0; padding: 8px 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dt-pane { min-height: 30vh; }
 .ch-explain { margin: 2px 2px 12px; }
+
+/* ===== v0.26: mais fácil de usar ===== */
+/* Detalhes recolhidos (registro rápido, simulador) */
+.more-det { display: grid; gap: 12px; }
+.more-det[open] { gap: 12px; }
+.more-det summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: 14px; list-style: none; padding: 4px 0; }
+.more-det summary::-webkit-details-marker { display: none; }
+.more-det[open] summary { color: var(--muted); margin-bottom: 8px; }
+.more-det > * + * { margin-top: 12px; }
+.sim-det summary { cursor: pointer; list-style: none; display: grid; gap: 2px; }
+.sim-det summary::-webkit-details-marker { display: none; }
+.sim-det summary h2 { margin: 0; }
+.sim-det summary h2::after { content: ' ›'; color: var(--muted); font-weight: 400; }
+.sim-det[open] summary { margin-bottom: 12px; }
+#cards-empty .btn.block { max-width: 340px; margin: 4px auto 12px; }
+
+/* Escolher o card (atalhos) */
+.pick-list { display: grid; gap: 8px; }
+.pick-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left; cursor: pointer;
+  padding: 10px 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
+.pick-row:active { transform: scale(.98); }
+.pick-emoji { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; font-size: 24px; background: color-mix(in srgb, var(--k) 16%, transparent); }
+.pick-name { font-weight: 700; display: grid; }
+.pick-name small { font-weight: 500; color: var(--muted); font-size: 12.5px; }
+.pick-row.done .pick-name small { color: var(--ok); }
+.pick-plus { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 15px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--k) 80%, #fff), var(--k)); color: var(--on-kind, #111); }
+
+/* Boas-vindas */
+dialog.welcome { max-height: 96vh; }
+.welcome .detail { position: relative; }
+.w-x { position: absolute; right: 14px; top: 10px; width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--surface); color: var(--muted); font-size: 16px; cursor: pointer; }
+.w-dots { display: flex; gap: 6px; justify-content: center; margin: 2px 0 6px; }
+.w-dots i { width: 8px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text) 18%, transparent); transition: width .25s var(--ease), background .25s; }
+.w-dots i.on { width: 22px; background: var(--primary); }
+.w-dots i.done { background: color-mix(in srgb, var(--primary) 55%, transparent); }
+.w-hero { font-size: 44px; text-align: center; line-height: 1.1; }
+#welcome-body h2 { text-align: center; margin: 6px 0 2px; }
+#welcome-body .w-q { text-align: center; margin: 0; font-size: 17px; }
+#welcome-body .muted.small { text-align: center; margin: 4px 0 12px; }
+.w-chips { justify-content: center; }
+.w-chip { font-size: 15px; padding: 10px 14px; }
+.w-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.w-time { max-width: 220px; margin: 8px auto 0; text-align: center; }
+.w-time input { font-size: 28px; font-weight: 700; text-align: center; }

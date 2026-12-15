@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=30';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=31';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -76,6 +76,8 @@ const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /doe
 const UPSERT_ORDER = ['items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges'];
 const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'items'];
 
+/** Termina quando a primeira leitura da nuvem acaba (para não mostrar as boas-vindas antes dos dados chegarem). */
+export let firstPull = Promise.resolve();
 let wipeAllowed = false;
 /** O app chama antes de uma exclusão total feita de propósito (apagar tudo, excluir o último card, restaurar cópia). */
 export function allowWipe() { wipeAllowed = true; }
@@ -95,7 +97,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=30');
+    const { createClient } = await import('./vendor/neon.js?v=31');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -128,7 +130,7 @@ export async function init(hooks) {
     // offline: segue com o usuário salvo para não travar o app
     user = cached;
   }
-  if (user) pull();
+  if (user) firstPull = pull();
   return user;
 }
 
@@ -162,7 +164,7 @@ function startUser(u) {
   const prev = JSON.parse(localStorage.getItem(USER_KEY) || 'null');
   if (prev && prev.id !== u.id) localStorage.removeItem(SNAP_KEY); // outra conta neste aparelho
   setUser(u);
-  pull();
+  firstPull = pull();
 }
 
 export async function signOut() {

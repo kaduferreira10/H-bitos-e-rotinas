@@ -1,4 +1,4 @@
-import * as sync from './sync.js?v=30';
+import * as sync from './sync.js?v=31';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -251,12 +251,10 @@ function renderCards() {
       : `<span class="${s > 0 ? 'good' : ''}">🔥 ${s} dia${s === 1 ? '' : 's'} seguidos</span>`;
     const imp = impactOf(it), mo = itemSpend(it.id, monthStart()), rate = bad ? weeklyRate(it) : null;
     const metaMain = bad
-      ? (imp === 'dinheiro' ? `<span>💸 no mês: <b>${money(mo.cost)}</b></span>${rate.cost ? `<span>📈 ~<b>${money(rate.cost * 52)}</b>/ano</span>` : ''}`
-        : imp === 'tempo' ? `<span>⏱️ no mês: <b>${hoursText(mo.minutes)}</b></span>${rate.minutes ? `<span>📈 ~<b>${hoursText(rate.minutes * 52)}</b>/ano</span>` : ''}`
+      ? (imp === 'dinheiro' ? `<span>💸 no mês: <b>${money(mo.cost)}</b></span>`
+        : imp === 'tempo' ? `<span>⏱️ no mês: <b>${hoursText(mo.minutes)}</b></span>`
         : `<span>${IMPACTS[imp].icon} no mês: <b>${vezes(mo.count)}</b></span>`)
-      : `<span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>
-         ${it.cost || m.cost ? `<span>30d: <b>${brl(m.cost)}</b></span>` : ''}
-         ${m.minutes ? `<span>⏱️ 30d: <b>${fmtMin(m.minutes)}</b></span>` : ''}`;
+      : `<span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>`;
     return `
     <article class="card" style="--k: ${cardColor(it)}" data-id="${it.id}">
       <div class="card-head">
@@ -366,6 +364,7 @@ function openQuick(id) {
   $('#quick-label').firstChild.textContent = money_ ? 'Valor (R$)' : 'Tempo (minutos)';
   formQuick.value.step = money_ ? '0.01' : '1';
   formQuick.value.value = ''; formQuick.note.value = '';
+  $('#quick-more').open = false;
   setupWhen($('#quick-when'));
   renderTrigChips($('#quick-triggers'));
   $$('#form-quick [name=mood]').forEach(r => { r.checked = false; });
@@ -449,7 +448,7 @@ function triggersHtml(logs, withTips = true) {
       <div class="meter"><i style="width:${n / max * 100}%"></i></div></div>
     ${withTips && i < 2 && trigInfo(t).tip ? `<p class="trig-tip">💡 ${esc(trigInfo(t).tip)}</p>` : ''}`).join('');
   const when = whenText(st);
-  return (st.top.length ? rows : '<p class="muted">Ao registrar, marque o que levou a isso. Com alguns registros, o app mostra seus principais gatilhos e dicas para cada um.</p>') +
+  return (st.top.length ? rows : '<p class="muted">Marque o motivo ao registrar uma recaída para ver seus gatilhos aqui.</p>') +
     (when ? `<p class="trig-when">${when}</p>` : '') +
     (st.top.length && st.tagged < st.total ? `<p class="muted small">${st.tagged} de ${st.total} registros com gatilho marcado.</p>` : '');
 }
@@ -999,7 +998,7 @@ function renderStats() {
     <div class="panel">
       <h2>🔋 Energia e saúde</h2>
       <div class="big-number">${num(harmTotal)} <small class="muted">pontos de desgaste</small></div>
-      <p class="muted">Sobe a cada vez que você registra algo que te faz mal (e mais ainda quando faz muito mal). Quanto menor, melhor.</p>
+      <p class="muted">Quanto menor, melhor.</p>
       ${bar(harm, 'score', num)}
     </div>
     <div class="panel">
@@ -1007,10 +1006,10 @@ function renderStats() {
       <p class="muted">${num(goodDone)} registros de coisas boas no período.</p>
       ${bar(rows.filter(r => !isBad(r.it)), 'qty', num)}
     </div>
-    <div class="panel">
+    ${refl.length ? `<div class="panel">
       <h2>📓 Reflexões</h2>
-      <p>${refl.length} reflexão(ões) no período${avgMood ? ` · humor médio ${MOODS[Math.round(avgMood)]} (${num(avgMood)}/5)` : ''}.</p>
-    </div>`;
+      <p>${refl.length} ${refl.length === 1 ? 'reflexão' : 'reflexões'} no período${avgMood ? ` · humor médio ${MOODS[Math.round(avgMood)]} (${num(avgMood)}/5)` : ''}.</p>
+    </div>` : ''}`;
 }
 
 /* ================= Previsão de impacto ================= */
@@ -1088,13 +1087,13 @@ function impactHtml(weekly, minutes) {
         <div><small>em 5 anos</small><b>${money(year * 5)}</b></div>
         <div><small>em 10 anos</small><b>${money(year * 10)}</b></div>
       </div>
-      <p class="impact-note">📈 Se esse dinheiro fosse investido (≈${INVEST_RATE * 100}% ao ano), em 10 anos você teria <b>${money(invested(weekly, 10))}</b>.</p>
-      ${equivalentsText(year) ? `<p class="impact-note">Por ano, isso dá ${equivalentsText(year)}.</p>` : ''}
+      <p class="impact-note">📈 Investido, viraria <b>${money(invested(weekly, 10))}</b> em 10 anos.</p>
+      ${equivalentsText(year) ? `<p class="impact-note">Por ano = ${equivalentsText(year)}.</p>` : ''}
     </div>` : ''}
     ${minutes ? `
     <div class="impact-time">
       <div class="impact-main"><small>Tempo por ano</small><b>${hoursText(minYear)}</b></div>
-      <p class="impact-note">⏳ São <b>${num(minYear / 60 / AWAKE_HOURS)} dias acordado</b> por ano — <b>${num(minYear * 10 / 60 / AWAKE_HOURS)} dias</b> em 10 anos.</p>
+      <p class="impact-note">⏳ <b>${num(minYear / 60 / AWAKE_HOURS)} dias acordado</b> por ano.</p>
     </div>` : ''}`;
 }
 
@@ -1127,9 +1126,9 @@ function bindReduction(it) {
 function badDetailHtml(it) {
   const imp = impactOf(it), rate = weeklyRate(it), ms = monthStart(), ys = yearStart();
   const mo = itemSpend(it.id, ms), yr = itemSpend(it.id, ys), s = streak(it);
-  const basis = rate.source === 'registros' ? 'Pelo ritmo dos seus registros'
-    : imp === 'dinheiro' && it.cost ? `Pela sua estimativa de ${money(it.cost)} por semana (até ter 7 dias de registros)`
-    : imp === 'tempo' && it.minutes ? `Pela sua estimativa de ${hoursText(it.minutes)} por semana (até ter 7 dias de registros)` : '';
+  const basis = rate.source === 'registros' ? 'Pelo seu ritmo'
+    : imp === 'dinheiro' && it.cost ? `Pela estimativa de ${money(it.cost)}/semana`
+    : imp === 'tempo' && it.minutes ? `Pela estimativa de ${hoursText(it.minutes)}/semana` : '';
   const stats = imp === 'dinheiro'
     ? [['gasto no mês', money(mo.cost)], ['gasto no ano', money(yr.cost)], ['dias sem', s]]
     : imp === 'tempo'
@@ -1150,8 +1149,8 @@ function badDetailHtml(it) {
   return `
     <div class="kpis three">${stats.map(([l, v]) => `<div class="stat"><b>${v}</b><small>${l}</small></div>`).join('')}</div>
     <div class="panel impact"><h3>📈 Previsão</h3>${forecast}</div>
-    <div class="panel"><h3>😊 Humor</h3>${moodImpactHtml(it)}</div>
-    <div class="panel"><h3>⚡ Gatilhos</h3>${triggersHtml(logsOf(it.id))}</div>
+    ${(h => (h.startsWith('<p class="muted">') ? '' : `<div class="panel"><h3>😊 Humor</h3>${h}</div>`))(moodImpactHtml(it))}
+    ${(h => (h.startsWith('<p class="muted">') ? '' : `<div class="panel"><h3>⚡ Gatilhos</h3>${h}</div>`))(triggersHtml(logsOf(it.id)))}
     ${reductionHtml(it)}`;
 }
 
@@ -1261,14 +1260,14 @@ function renderForecast() {
     ${money_.length ? `
     <div class="panel">
       <h2>💰 Dinheiro</h2>
-      <p class="muted">Gasto no mês: <b>${money(money_.reduce((s, i) => s + itemSpend(i.id, ms).cost, 0))}</b> · no ritmo atual, ${money(w)} por semana:</p>
+      <p class="muted">Este mês: <b>${money(money_.reduce((s, i) => s + itemSpend(i.id, ms).cost, 0))}</b> · ritmo de ${money(w)}/semana</p>
       ${impactHtml(w, 0)}
       ${rank(money_, i => weeklyCost(i) * 52, v => money(v) + '/ano')}
     </div>` : ''}
     ${time_.length ? `
     <div class="panel">
       <h2>⏱️ Tempo</h2>
-      <p class="muted">Tempo no mês: <b>${hoursText(time_.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0))}</b> · no ritmo atual, ${hoursText(m)} por semana:</p>
+      <p class="muted">Este mês: <b>${hoursText(time_.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0))}</b> · ritmo de ${hoursText(m)}/semana</p>
       ${impactHtml(0, m)}
       ${rank(time_, i => weeklyMin(i) * 52, v => hoursText(v) + '/ano')}
     </div>` : ''}
@@ -1282,12 +1281,11 @@ function renderForecast() {
     ${bad.length ? '<div class="panel" id="spend-chart"></div>' : ''}
     ${bad.length ? moodPanelHtml() : ''}
     ${bad.length ? `<div class="panel"><h2>⚡ Gatilhos das recaídas</h2>${triggersHtml(state.logs.filter(l => bad.some(i => i.id === l.itemId)))}</div>` : ''}
-    <div class="panel">
-      <h2>🧮 Simulador</h2>
-      <p class="muted">Quanto eu gastaria se fosse <b>X</b> toda semana?</p>
+    <details class="panel sim-det">
+      <summary><h2>🧮 Simulador</h2><span class="muted">e se fosse outro valor por semana?</span></summary>
       <label>Gasto por semana (R$)<input id="sim-week" type="number" min="0" step="1" inputmode="decimal" value="${w ? Math.round(w) : 100}"></label>
       <div id="sim-result"></div>
-    </div>`;
+    </details>`;
   const upd = () => { $('#sim-result').innerHTML = impactHtml(parseFloat($('#sim-week').value) || 0, 0); };
   $('#sim-week').oninput = upd; upd();
   renderSpendChart();
@@ -2199,6 +2197,7 @@ $('#form-login').onsubmit = async e => {
     f.reset(); setLoginMode('in'); refreshPushSubscription();
     $('#sync-dot').hidden = false;
     go('cards');
+    maybeWelcome();
   } catch (ex) {
     err.textContent = ex.message; err.hidden = false;
   } finally {
@@ -2212,6 +2211,113 @@ $('#btn-logout').onclick = async () => {
   await sync.signOut();
   go('login');
 };
+
+/* ================= Atalhos do ícone do app ================= */
+// Segurando o ícone do app: "Registrar recaída", "Marcar hábito feito", "Humor de hoje", "Novo card".
+const dlgPick = $('#dlg-pick');
+function openPick(kind) {
+  const bad = kind === 'recaida', today = startOfDay();
+  const list = state.items.filter(i => isBad(i) === bad);
+  if (!list.length) {
+    go('cards');
+    toast(bad ? 'Você ainda não tem cards de vício ou hábito ruim.' : 'Você ainda não tem hábitos bons ou rotina.');
+    return openItem(null, bad ? undefined : { kind: 'habito' });
+  }
+  $('#pick-title').textContent = bad ? '✋ Registrar recaída' : '✅ Marcar como feito';
+  $('#pick-list').innerHTML = list.map(it => {
+    const done = !bad && doneOn(it.id, today), s = streak(it);
+    return `<button type="button" class="pick-row ${done ? 'done' : ''}" style="--k:${cardColor(it)}" data-pick="${it.id}">
+      <span class="pick-emoji">${esc(it.emoji)}</span>
+      <span class="pick-name">${esc(it.name)}<small>${bad ? (logsOf(it.id).length ? `${s} dia${s === 1 ? '' : 's'} sem` : '') : done ? '✓ feito hoje' : ''}</small></span>
+      <span class="pick-plus">${{ dinheiro: '+R$', tempo: '+⏱' }[impactOf(it)] || '+1'}</span>
+    </button>`;
+  }).join('');
+  $$('[data-pick]', $('#pick-list')).forEach(b => b.onclick = () => { dlgPick.close(); quickLog(b.dataset.pick); });
+  dlgPick.showModal();
+}
+$('#pick-close').onclick = () => dlgPick.close();
+/** Espera o desbloqueio do PIN antes de abrir qualquer janela. */
+function whenUnlocked(fn) { if (dlgLock.open) dlgLock.addEventListener('close', () => setTimeout(fn, 50), { once: true }); else fn(); }
+function runShortcut(a) {
+  if (currentView === 'login') return;
+  if (a === 'recaida' || a === 'habito') openPick(a);
+  else if (a === 'humor') fromReminder();
+  else if (a === 'novo') { go('cards'); openItem(); }
+}
+
+/* ================= Boas-vindas (primeiro uso) ================= */
+const WELCOME_KEY = 'habitos-rotinas:boas-vindas';
+const dlgWelcome = $('#dlg-welcome');
+let wStep = 0, wPicked = new Set(), wRemind = '21:00';
+const wCanRemind = () => sync.enabled && !!sync.user && pushSupported;
+const wTotal = () => (wCanRemind() ? 3 : 2);
+
+function openWelcome() { wStep = 0; wPicked = new Set(); renderWelcome(); if (!dlgWelcome.open) dlgWelcome.showModal(); }
+function renderWelcome() {
+  const n = wTotal(), body = $('#welcome-body'), last = wStep === n - 1;
+  const chips = ok => PRESETS.map((p, i) => [p, i]).filter(([p]) => ok(p)).map(([p, i]) =>
+    `<button type="button" class="preset w-chip ${wPicked.has(i) ? 'on' : ''}" data-w="${i}" aria-pressed="${wPicked.has(i)}">${p.emoji} ${p.name}</button>`).join('');
+  const dots = `<div class="w-dots" aria-label="Passo ${wStep + 1} de ${n}">${Array.from({ length: n }, (_, i) => `<i class="${i === wStep ? 'on' : i < wStep ? 'done' : ''}"></i>`).join('')}</div>`;
+  body.innerHTML = dots + [
+    `<div class="w-hero">👋</div><h2>Bem-vindo!</h2><p class="w-q">O que você quer <b>reduzir ou parar</b>?</p>
+     <p class="muted small">Toque em quantos quiser. Dá para mudar depois.</p><div class="presets w-chips">${chips(p => KINDS[p.kind].bad)}</div>`,
+    `<div class="w-hero">🌱</div><h2>E o que quer fazer mais?</h2><p class="muted small">Hábitos bons e itens da rotina do dia.</p>
+     <div class="presets w-chips">${chips(p => !KINDS[p.kind].bad)}</div>`,
+    `<div class="w-hero">🔔</div><h2>Um lembrete por dia?</h2><p class="muted small">O app te avisa para registrar o dia. Dá para mudar em Ajustes.</p>
+     <label class="w-time">Horário<input type="time" id="w-time" value="${wRemind}"></label>`,
+  ][wStep];
+  const remindStep = wStep === 2;
+  $('#welcome-actions').innerHTML = `
+    ${wStep > 0 ? '<button type="button" class="btn" id="w-back">Voltar</button>' : ''}
+    <span class="grow"></span>
+    ${remindStep ? '<button type="button" class="btn" id="w-no">Agora não</button>' : ''}
+    <button type="button" class="btn primary" id="w-next">${remindStep ? '🔔 Ativar' : last ? 'Pronto' : 'Continuar'}</button>`;
+  $$('[data-w]', body).forEach(b => b.onclick = () => {
+    const i = +b.dataset.w;
+    if (wPicked.has(i)) wPicked.delete(i); else wPicked.add(i);
+    b.classList.toggle('on', wPicked.has(i)); b.setAttribute('aria-pressed', wPicked.has(i));
+  });
+  $('#w-time')?.addEventListener('change', e => { wRemind = e.target.value || '21:00'; });
+  $('#w-back')?.addEventListener('click', () => { wStep--; renderWelcome(); });
+  $('#w-no')?.addEventListener('click', () => finishWelcome(false));
+  $('#w-next').onclick = () => (remindStep ? finishWelcome(true) : last ? finishWelcome(false) : (wStep++, renderWelcome()));
+}
+$('#w-x').onclick = () => finishWelcome(false);
+dlgWelcome.addEventListener('cancel', e => { e.preventDefault(); finishWelcome(false); });
+
+async function finishWelcome(remind) {
+  localStorage.setItem(WELCOME_KEY, '1');
+  const made = [];
+  for (const i of [...wPicked].sort((a, b) => a - b)) {
+    const p = PRESETS[i];
+    if (state.items.some(x => x.name.toLowerCase() === p.name.toLowerCase())) continue;
+    const bad = KINDS[p.kind].bad, imp = bad ? p.impact : null;
+    state.items.push({ id: uid(), createdAt: Date.now(), emoji: p.emoji, name: p.name, kind: p.kind, impact: imp, color: null,
+      level: 3, goal: imp || 'aumentar', unit: imp === 'tempo' ? 'min' : (p.unit || 'vez'), cost: p.cost || 0, minutes: p.minutes || 0,
+      health: bad ? p.health || 3 : 0, limit: null, why: '' });
+    made.push(p);
+  }
+  if (remind) state.reminders.push({ id: uid(), hora: wRemind, dias: [0, 1, 2, 3, 4, 5, 6], texto: REMINDER_PRESETS[1].texto, ativo: true,
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
+  save();
+  if (dlgWelcome.open) dlgWelcome.close();
+  go('cards');
+  const msg = made.length ? `✨ ${made.length} card${made.length === 1 ? '' : 's'} criado${made.length === 1 ? '' : 's'}. Toque em +1 quando acontecer.` : 'Toque em ＋ quando quiser criar um card.';
+  if (remind) {
+    try { await enablePush(); toast(`🔔 Pronto! Todo dia às ${wRemind} o app te lembra.`); }
+    catch { toast('Lembrete criado. Ative as notificações em Ajustes → Lembretes.'); }
+  } else toast(msg);
+}
+$('#btn-welcome').onclick = openWelcome;
+
+/** Primeiro uso: abre as boas-vindas (depois de ler a nuvem, para não aparecer para quem já tem dados). */
+async function maybeWelcome() {
+  if (currentView === 'login' || state.items.length || localStorage.getItem(WELCOME_KEY)) return false;
+  if (sync.user) await Promise.race([sync.firstPull, new Promise(r => setTimeout(r, 5000))]).catch(() => {});
+  if (currentView === 'login' || state.items.length || localStorage.getItem(WELCOME_KEY)) return false;
+  whenUnlocked(openWelcome);
+  return true;
+}
 
 /* ================= Início ================= */
 (async () => {
@@ -2229,6 +2335,9 @@ $('#btn-logout').onclick = async () => {
     }, 400);
   }
   if (REM_HASH.test(location.hash) && currentView !== 'login') { const h = location.hash; history.replaceState(null, '', location.pathname); fromReminder(h); }
+  const atalho = new URLSearchParams(location.search).get('atalho');
+  if (atalho) history.replaceState(null, '', location.pathname);
+  if (!(await maybeWelcome()) && atalho) whenUnlocked(() => runShortcut(atalho));
 })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
