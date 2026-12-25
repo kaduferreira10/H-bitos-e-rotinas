@@ -1,7 +1,7 @@
 {
-  "name": "Hábitos e Rotinas",
-  "short_name": "Hábitos",
-  "description": "Controle pessoal de vícios, hábitos e rotina.",
+  "name": "Norte — desenvolvimento pessoal",
+  "short_name": "Norte",
+  "description": "Sua central de desenvolvimento pessoal: identidade, metas, prioridades, tarefas e hábitos.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -36,12 +36,12 @@
   ],
   "shortcuts": [
     {
-      "name": "Registrar recaída",
-      "short_name": "Recaída",
-      "url": "./?atalho=recaida",
+      "name": "Nova tarefa",
+      "short_name": "Tarefa",
+      "url": "./?atalho=tarefa",
       "icons": [
         {
-          "src": "sc-recaida.png",
+          "src": "sc-novo.png",
           "sizes": "192x192",
           "type": "image/png"
         }
@@ -60,9 +60,9 @@
       ]
     },
     {
-      "name": "Humor de hoje",
-      "short_name": "Humor",
-      "url": "./?atalho=humor",
+      "name": "Pergunta do dia",
+      "short_name": "Pergunta",
+      "url": "./?atalho=pergunta",
       "icons": [
         {
           "src": "sc-humor.png",
@@ -72,12 +72,12 @@
       ]
     },
     {
-      "name": "Novo card",
-      "short_name": "Novo card",
-      "url": "./?atalho=novo",
+      "name": "Registrar algo a reduzir",
+      "short_name": "Registrar",
+      "url": "./?atalho=recaida",
       "icons": [
         {
-          "src": "sc-novo.png",
+          "src": "sc-recaida.png",
           "sizes": "192x192",
           "type": "image/png"
         }

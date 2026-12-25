@@ -1,12 +1,16 @@
-# Hábitos e Rotinas
+# Norte — desenvolvimento pessoal
 
-App pessoal (PWA) para acompanhar vícios, hábitos e rotina pelo celular.
+App pessoal (PWA) para lembrar quem você é, decidir o que importa e transformar isso em ações.
+*"Você não precisa fazer tudo. Precisa fazer primeiro o que realmente importa."*
 
-- **Cards** classificados como Vício, Hábito ruim, Hábito bom ou Rotina, com nível de intensidade (1–5).
-- **+1** registra na hora; segure o botão para informar quantidade, valor e gatilho.
-- **Custo** por unidade e **dano à saúde** por card → resumo financeiro (com projeção anual) e de saúde.
-- **Diário** de reflexão com humor, geral ou ligado a um card.
-- Dados ficam **só no aparelho** (localStorage). Use *Ajustes → Exportar backup*.
+- **Hoje**: frase da sua identidade, pergunta do dia, foco atual (até 3 metas), Meu Dia (tarefas e rotina), hábitos de hoje, projetos em andamento e a semana em uma linha.
+- **Metas**: metas com área da vida, prazo, prioridade (alta/média/baixa), status e etapas (meta com etapas = projeto). Visão por prioridade (reordenável, com aviso quando há prioridades demais) e por área da vida (sua direção).
+- **Hábitos**: hábitos, rotina, coisas que quer reduzir ou abandonar, desafios de N dias e metas com recompensa. Dinheiro e tempo gastos são opcionais (Ajustes → Exibição).
+- **Eu**: identidade (quem sou, de onde vim, quem quero me tornar, o que não aceito mais), valores, afirmações, reflexões, revisão semanal e evolução.
+- Dados no aparelho e, com conta, sincronizados no Neon (Postgres com RLS). Lembretes por notificação.
+
+## Banco de dados
+`db/schema.sql` cria tudo. Para quem já tinha o app, `db/v0.27-norte.sql` só acrescenta as tabelas novas.
 
 ## Instalar no celular
 Abra o link do GitHub Pages no navegador → menu → **Adicionar à tela inicial**.

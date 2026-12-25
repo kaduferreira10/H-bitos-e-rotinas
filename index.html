@@ -6,16 +6,16 @@
   <meta name="theme-color" content="#14161c">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Hábitos e Rotinas</title>
+  <title>Norte</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=31">
-  <script src="theme.js?v=31"></script>
+  <link rel="stylesheet" href="styles.css?v=32">
+  <script src="theme.js?v=32"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="titles"><small id="screen-sub"></small><h1 id="screen-title">Meus cards</h1></div>
+    <div class="titles"><small id="screen-sub"></small><h1 id="screen-title">Hoje</h1></div>
     <span id="sync-dot" class="sync-dot" hidden title=""></span>
   </header>
 
@@ -23,9 +23,9 @@
     <!-- LOGIN -->
     <section id="view-login" class="view">
       <div class="panel login">
-        <div class="login-icon">🗂️</div>
+        <div class="login-icon">🧭</div>
         <h2 id="login-title">Entrar</h2>
-        <p class="muted">Seus cards, registros e reflexões ficam salvos na nuvem e não se perdem se você limpar o navegador.</p>
+        <p class="muted">Sua identidade, metas, tarefas e hábitos ficam salvos na nuvem e não se perdem se você limpar o navegador.</p>
         <form id="form-login">
           <label>E-mail<input name="email" type="email" autocomplete="email" required></label>
           <label>Senha<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
@@ -37,34 +37,40 @@
       </div>
     </section>
 
-    <!-- CARDS -->
-    <section id="view-cards" class="view active">
+    <!-- HOJE (painel principal) -->
+    <section id="view-hoje" class="view active">
       <div class="banner" id="reminder-banner" hidden>
-        <span>🔔 Quer um lembrete diário para não esquecer de registrar?</span>
+        <span>🔔 Quer receber sua pergunta do dia e lembretes no celular?</span>
         <button class="btn primary" id="reminder-banner-go">Ativar</button>
         <button class="banner-close" id="reminder-banner-close" aria-label="Fechar">✕</button>
       </div>
-      <div class="checkin" id="checkin"></div>
+      <div id="hoje"></div>
       <div class="panel routine" id="routine" hidden></div>
-      <div class="summary" id="today-summary"></div>
+      <div class="panel v-panel" id="hoje-habitos" hidden></div>
+      <div id="hoje-extra"></div>
+    </section>
+
+    <!-- METAS (direção, metas, prioridades e projetos) -->
+    <section id="view-metas" class="view">
+      <div id="objs"></div>
+    </section>
+
+    <!-- HÁBITOS (hábitos, comportamentos a reduzir e desafios) -->
+    <section id="view-cards" class="view">
+      <div class="summary money-only" id="today-summary"></div>
       <div class="filters" id="filters"></div>
       <div id="cards" class="cards"></div>
       <div class="empty" id="cards-empty" hidden>
-        <p>👋 <b>Vamos começar!</b></p>
-        <button type="button" class="btn primary block" id="btn-welcome">✨ Montar meus cards em 1 minuto</button>
-        <p class="muted">ou escolha um:</p>
+        <p><b>Que hábitos sustentam a pessoa que você quer ser?</b></p>
+        <p class="muted">Escolha um para começar ou toque em ＋:</p>
         <div class="presets" id="presets-empty"></div>
       </div>
-    </section>
-
-    <!-- METAS -->
-    <section id="view-metas" class="view">
       <div id="challenges" class="challenges"></div>
-      <h2 class="goals-title">🎁 Metas com recompensa</h2>
+      <div class="v-sec-h goals-head"><h2 class="goals-title">🎁 Metas com recompensa</h2><button type="button" class="btn" id="btn-new-goal">＋ Nova</button></div>
       <div id="goals" class="list"></div>
       <p class="empty" id="goals-empty" hidden>
-        Crie uma meta e escolha uma recompensa para quando chegar lá.<br>
-        Ex.: <em>1 mês sem cerveja → 👟 tênis novo</em>.
+        Uma meta ligada a um hábito, com um presente para você no fim.<br>
+        Ex.: <em>30 treinos → 👟 tênis novo</em>.
       </p>
       <div class="panel" id="achievements" hidden>
         <h2>🏆 Conquistas</h2>
@@ -72,25 +78,31 @@
       </div>
     </section>
 
-    <!-- DIÁRIO -->
-    <section id="view-diario" class="view">
-      <button class="btn primary block" id="btn-new-reflection">✍️ Nova reflexão</button>
-      <div id="reflections" class="list"></div>
-      <p class="empty" id="reflections-empty" hidden>
-        Escreva como você está se sentindo, o que te levou a um vício hoje ou o que você conquistou.
-      </p>
-    </section>
-
-    <!-- RESUMO -->
-    <section id="view-resumo" class="view">
-      <div id="forecast"></div>
-      <h2 class="section-title">Seus registros</h2>
-      <div class="period" id="period">
-        <button data-p="7" class="chip">7 dias</button>
-        <button data-p="30" class="chip active">30 dias</button>
-        <button data-p="365" class="chip">1 ano</button>
+    <!-- EU (identidade, reflexões, revisão e evolução) -->
+    <section id="view-eu" class="view">
+      <div class="seg" role="tablist" id="eu-seg"></div>
+      <div data-eupane="identidade"><div id="eu"></div></div>
+      <div data-eupane="reflexoes" hidden>
+        <button class="btn primary block" id="btn-new-reflection">✍️ Nova reflexão</button>
+        <div id="reflections" class="list"></div>
+        <p class="empty" id="reflections-empty" hidden>
+          Um espaço para pensar com calma: o que aconteceu, o que sentiu, o que quer fazer diferente. Suas respostas da pergunta do dia também ficam aqui.
+        </p>
       </div>
-      <div id="stats"></div>
+      <div data-eupane="revisao" hidden><div id="eu-rev"></div></div>
+      <div data-eupane="evolucao" hidden>
+        <div id="eu-evo"></div>
+        <details class="panel money-det">
+          <summary><b>Hábitos em números</b><small class="muted"> · registros<span class="money-only">, dinheiro e tempo</span></small></summary>
+          <div id="forecast" class="money-only"></div>
+          <div class="period" id="period">
+            <button data-p="7" class="chip">7 dias</button>
+            <button data-p="30" class="chip active">30 dias</button>
+            <button data-p="365" class="chip">1 ano</button>
+          </div>
+          <div id="stats"></div>
+        </details>
+      </div>
     </section>
 
     <!-- AJUSTES -->
@@ -107,6 +119,11 @@
           <button class="btn block" id="btn-test-push" hidden>Mostrar notificação de teste</button>
           <p class="muted small">Os lembretes chegam por volta do horário escolhido (podem atrasar alguns minutos).</p>
         </div>
+      </div>
+      <div class="panel">
+        <h2>Exibição</h2>
+        <label class="v-toggle"><input type="checkbox" id="money-toggle"> 💰 Mostrar dinheiro e tempo gastos nos hábitos</label>
+        <p class="muted small">Opcional: útil se você quer ver quanto economiza ao reduzir algo.</p>
       </div>
       <div class="panel">
         <h2>Aparência</h2>
@@ -140,17 +157,17 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Hábitos e Rotinas · v0.26</p>
+      <p class="muted center">Norte · v0.27</p>
     </section>
   </main>
 
-  <button class="fab" id="fab" aria-label="Novo card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="fab" id="fab" aria-label="Nova tarefa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 
   <nav class="tabbar" id="tabbar">
-    <button data-view="cards" class="active"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg></span>Cards</button>
+    <button data-view="hoje" class="active"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span>Hoje</button>
     <button data-view="metas"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></svg></span>Metas</button>
-    <button data-view="diario"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10.5 5 8 4.5 4 4.5v14c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-14c-4 0-6.5.5-8 2z"/><path d="M12 6.5v14"/></svg></span>Diário</button>
-    <button data-view="resumo"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="6" width="3" height="11" rx="1"/><rect x="15.5" y="9" width="3" height="8" rx="1"/></svg></span>Resumo</button>
+    <button data-view="cards"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l4.5 4.5L20 6"/></svg></span>Hábitos</button>
+    <button data-view="eu"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg></span>Eu</button>
     <button data-view="ajustes"><span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span>Ajustes</button>
   </nav>
 
@@ -166,14 +183,14 @@
 
       <div class="row">
         <label class="w-emoji">Ícone<input name="emoji" maxlength="4" value="⭐"></label>
-        <label class="grow">Nome<input name="name" required placeholder="Ex.: Cerveja, Apostas, Academia"></label>
+        <label class="grow">Nome<input name="name" required placeholder="Ex.: Leitura, Academia, Redes sociais"></label>
       </div>
 
       <fieldset class="choice kinds">
         <legend>Isso é…</legend>
-        <label><input type="radio" name="kind" value="vicio" checked><span><b>🔴 Vício</b><small>difícil de controlar</small></span></label>
-        <label><input type="radio" name="kind" value="habito_ruim"><span><b>🟠 Hábito ruim</b><small>quero diminuir</small></span></label>
-        <label><input type="radio" name="kind" value="habito"><span><b>🟢 Hábito bom</b><small>quero fazer mais</small></span></label>
+        <label><input type="radio" name="kind" value="vicio"><span><b>🔴 Abandonar</b><small>quero parar</small></span></label>
+        <label><input type="radio" name="kind" value="habito_ruim"><span><b>🟠 Reduzir</b><small>quero diminuir</small></span></label>
+        <label><input type="radio" name="kind" value="habito" checked><span><b>🟢 Hábito</b><small>quero fazer mais</small></span></label>
         <label><input type="radio" name="kind" value="rotina"><span><b>🔵 Rotina</b><small>quero fazer todo dia</small></span></label>
       </fieldset>
 
@@ -207,6 +224,10 @@
       <label><span id="why-label">Por que quer mudar? <small>(opcional — aparece no card)</small></span>
         <input name="why" placeholder="Ex.: quero ter mais saúde e dinheiro">
       </label>
+      <div class="row">
+        <label class="grow">Ajuda em qual meta?<select name="objId"></select></label>
+        <label class="grow">Ligado a qual valor?<select name="valor"></select></label>
+      </div>
 
       <details class="more">
         <summary>Mais opções</summary>
@@ -441,6 +462,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=31"></script>
+  <script type="module" src="app.js?v=32"></script>
 </body>
 </html>

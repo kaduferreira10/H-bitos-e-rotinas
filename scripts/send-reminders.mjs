@@ -80,7 +80,7 @@ for (const r of due) {
     continue;
   }
   const subs = await sql`select endpoint, p256dh, auth from hab_push_inscricoes where user_id = ${r.user_id}`;
-  const payload = JSON.stringify({ title: 'Hábitos e Rotinas', body: card?.body || r.texto || DEFAULT_TEXT, url: APP_URL, hash: card?.hash, tag: 'lembrete-' + r.id });
+  const payload = JSON.stringify({ title: 'Norte', body: card?.body || r.texto || DEFAULT_TEXT, url: APP_URL, hash: card?.hash, tag: 'lembrete-' + r.id });
   let sent = 0;
   for (const s of subs) {
     try {

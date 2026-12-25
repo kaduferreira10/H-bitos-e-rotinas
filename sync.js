@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=31';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=32';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -13,10 +13,10 @@ const TABLES = {
   items: {
     name: 'hab_cards',
     toRow: i => ({ id: i.id, emoji: i.emoji, name: i.name, kind: i.kind, level: i.level, goal: i.impact || i.goal || 'reduzir', unit: i.unit,
-      cost: i.cost, minutes: i.minutes || 0, color: i.color || null, daily_limit: i.limit ?? null, health: i.health, why: i.why, created_at: new Date(i.createdAt).toISOString() }),
+      cost: i.cost, minutes: i.minutes || 0, color: i.color || null, objetivo_id: i.objId || null, valor: i.valor || null, daily_limit: i.limit ?? null, health: i.health, why: i.why, created_at: new Date(i.createdAt).toISOString() }),
     fromRow: r => ({ id: r.id, emoji: r.emoji || '', name: r.name, kind: r.kind, level: r.level, goal: r.goal, unit: r.unit,
       ...(['dinheiro', 'tempo', 'saude', 'energia'].includes(r.goal) ? { impact: r.goal } : {}),
-      cost: +r.cost || 0, minutes: +r.minutes || 0, color: r.color || null, limit: r.daily_limit == null ? null : +r.daily_limit, health: r.health, why: r.why || '',
+      cost: +r.cost || 0, minutes: +r.minutes || 0, color: r.color || null, objId: r.objetivo_id || null, valor: r.valor || null, limit: r.daily_limit == null ? null : +r.daily_limit, health: r.health, why: r.why || '',
       createdAt: Date.parse(r.created_at) }),
   },
   logs: {
@@ -56,12 +56,49 @@ const TABLES = {
     toRow: c => ({ id: c.id, card_id: c.itemId, dias: c.days, inicio: iso(c.startedAt), encerrado_em: iso(c.endedAt) }),
     fromRow: r => ({ id: r.id, itemId: r.card_id, days: +r.dias, startedAt: Date.parse(r.inicio), endedAt: ms(r.encerrado_em) }),
   },
+  // v0.27 (Norte): identidade, metas com etapas, tarefas e revisões semanais
+  ident: {
+    name: 'hab_identidade',
+    optional: true,
+    toRow: x => ({ id: x.id, secao: x.secao, pergunta: x.pergunta || null, texto: x.texto, diario: !!x.diario, ordem: x.ordem || 0, atualizado_em: iso(x.atualizado || Date.now()) }),
+    fromRow: r => ({ id: r.id, secao: r.secao, pergunta: r.pergunta || '', texto: r.texto, diario: !!r.diario, ordem: r.ordem || 0, atualizado: ms(r.atualizado_em) }),
+  },
+  objetivos: {
+    name: 'hab_objetivos',
+    optional: true,
+    toRow: o => ({ id: o.id, titulo: o.titulo, descricao: o.descricao || null, area: o.area || null, resultado: o.resultado || null, prioridade: o.prioridade,
+      ordem: o.ordem || 0, foco: !!o.foco, status: o.status, inicio: o.inicio || null, prazo: o.prazo || null, progresso: o.progresso ?? null,
+      criado_em: iso(o.createdAt), atualizado_em: iso(o.atualizado || o.createdAt), concluido_em: iso(o.doneAt) }),
+    fromRow: r => ({ id: r.id, titulo: r.titulo, descricao: r.descricao || '', area: r.area || '', resultado: r.resultado || '', prioridade: r.prioridade,
+      ordem: r.ordem || 0, foco: !!r.foco, status: r.status, inicio: day(r.inicio), prazo: day(r.prazo), progresso: r.progresso ?? null,
+      createdAt: Date.parse(r.criado_em), atualizado: ms(r.atualizado_em), doneAt: ms(r.concluido_em) }),
+  },
+  etapas: {
+    name: 'hab_etapas',
+    optional: true,
+    toRow: e => ({ id: e.id, objetivo_id: e.objId, titulo: e.titulo, ordem: e.ordem || 0, feito_em: iso(e.doneAt) }),
+    fromRow: r => ({ id: r.id, objId: r.objetivo_id, titulo: r.titulo, ordem: r.ordem || 0, doneAt: ms(r.feito_em) }),
+  },
+  tarefas: {
+    name: 'hab_tarefas',
+    optional: true,
+    toRow: t => ({ id: t.id, titulo: t.titulo, data: t.data || null, prioridade: t.prioridade, objetivo_id: t.objId || null, feito_em: iso(t.doneAt), criado_em: iso(t.createdAt) }),
+    fromRow: r => ({ id: r.id, titulo: r.titulo, data: day(r.data), prioridade: r.prioridade, objId: r.objetivo_id || null, doneAt: ms(r.feito_em), createdAt: Date.parse(r.criado_em) }),
+  },
+  revisoes: {
+    name: 'hab_revisoes',
+    optional: true,
+    toRow: r => ({ id: r.id, semana: r.semana, respostas: r.respostas || {}, criado_em: iso(r.createdAt) }),
+    fromRow: r => ({ id: r.id, semana: day(r.semana), respostas: r.respostas || {}, createdAt: Date.parse(r.criado_em) }),
+  },
 };
 function iso(t) { return t == null ? null : new Date(t).toISOString(); }
 function ms(t) { return t == null ? null : Date.parse(t); }
+function day(d) { return d == null ? null : String(d).slice(0, 10); }
 const missingTables = new Set();
 // Colunas novas de hab_cards: até o SQL ser rodado, o valor fica só no aparelho.
-const OPT_COLS = ['minutes', 'color'];
+const OPT_COLS = ['minutes', 'color', 'objetivo_id', 'valor'];
+const LOCAL_NAME = { objetivo_id: 'objId' }; // nome do campo no aparelho, quando difere da coluna
 const COLS_PENDING = 'habitos-rotinas:cols-pending'; // valores ainda não enviados
 const MIN_PENDING = 'habitos-rotinas:minutes-pending'; // versão antiga do aviso acima
 const missingCols = new Set();
@@ -73,22 +110,22 @@ const readPending = () => {
 const stripMissing = r => { const o = { ...r }; for (const c of missingCols) delete o[c]; return o; };
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges'];
-const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'items'];
+const UPSERT_ORDER = ['objetivos', 'etapas', 'items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes'];
+const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'etapas', 'items', 'objetivos'];
 
 /** Termina quando a primeira leitura da nuvem acaba (para não mostrar as boas-vindas antes dos dados chegarem). */
 export let firstPull = Promise.resolve();
 let wipeAllowed = false;
 /** O app chama antes de uma exclusão total feita de propósito (apagar tudo, excluir o último card, restaurar cópia). */
 export function allowWipe() { wipeAllowed = true; }
-const isEmpty = st => !(st.items?.length || st.logs?.length || st.reflections?.length);
+const isEmpty = st => !['items', 'logs', 'reflections', 'ident', 'objetivos', 'tarefas'].some(k => st[k]?.length);
 
 let client = null;
 let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
 export let user = null;
 
-const empty = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [], challenges: [] });
+const empty = () => Object.fromEntries(Object.keys(TABLES).map(k => [k, []]));
 const readSnap = () => { try { return JSON.parse(localStorage.getItem(SNAP_KEY)); } catch { return null; } };
 const writeSnap = s => localStorage.setItem(SNAP_KEY, JSON.stringify(s));
 const clone = s => JSON.parse(JSON.stringify(s));
@@ -97,7 +134,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=31');
+    const { createClient } = await import('./vendor/neon.js?v=32');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -306,7 +343,7 @@ export async function pull() {
       next = { ...next, items: next.items.map(it => {
         const loc = colFix.local.get(it.id); if (!loc) return it;
         const o = { ...it };
-        for (const col of colFix.cols) if (!o[col] && loc[col]) o[col] = loc[col];
+        for (const col of colFix.cols) { const k = LOCAL_NAME[col] || col; if (!o[k] && loc[k]) o[k] = loc[k]; }
         return o;
       }) };
     }

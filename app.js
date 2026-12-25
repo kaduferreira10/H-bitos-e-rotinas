@@ -1,13 +1,14 @@
-import * as sync from './sync.js?v=31';
+import * as sync from './sync.js?v=32';
+import * as vida from './vida.js?v=32';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
 
 const KINDS = {
-  vicio:       { label: 'Vício',       plural: 'Vícios',       bad: true },
-  habito_ruim: { label: 'Hábito ruim', plural: 'Hábitos ruins', bad: true },
-  habito:      { label: 'Hábito bom',  plural: 'Hábitos bons', bad: false },
-  rotina:      { label: 'Rotina',      plural: 'Rotinas',      bad: false },
+  vicio:       { label: 'Abandonar', plural: 'Abandonar', bad: true },
+  habito_ruim: { label: 'Reduzir',   plural: 'Reduzir',   bad: true },
+  habito:      { label: 'Hábito',    plural: 'Hábitos',   bad: false },
+  rotina:      { label: 'Rotina',    plural: 'Rotina',    bad: false },
 };
 const GOALS = { parar: 'Parar', reduzir: 'Reduzir', manter: 'Manter', aumentar: 'Fazer mais' };
 const MOODS = ['', '😞', '😕', '😐', '🙂', '😄'];
@@ -15,7 +16,10 @@ const MOODS = ['', '😞', '😕', '😐', '🙂', '😄'];
 const CORRUPT_KEY = 'habitos-rotinas:corrompido';     // cópia dos dados que não puderam ser lidos
 const AUTO_PREFIX = 'habitos-rotinas:auto-';          // cópias automáticas diárias
 const SNAP_KEY = 'habitos-rotinas:snapshot';
-const emptyState = () => ({ items: [], logs: [], reflections: [], goals: [], reminders: [], moods: [], challenges: [] });
+// ident, objetivos, etapas, tarefas e revisoes: identidade, metas, tarefas e revisões (vida.js)
+const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes'];
+const emptyState = () => Object.fromEntries(STATE_KEYS.map(k => [k, []]));
+const normState = d => Object.fromEntries(STATE_KEYS.map(k => [k, Array.isArray(d?.[k]) ? d[k] : []]));
 let loadProblem = false;
 let state = load();
 
@@ -24,7 +28,7 @@ function load() {
   if (raw == null) return emptyState();
   try {
     const d = JSON.parse(raw);
-    if (d && Array.isArray(d.items)) return { items: d.items, logs: d.logs || [], reflections: d.reflections || [], goals: d.goals || [], reminders: d.reminders || [], moods: d.moods || [], challenges: d.challenges || [] };
+    if (d && Array.isArray(d.items)) return normState(d);
     throw new Error('formato inesperado');
   } catch (_) {
     // Dados danificados: guarda uma cópia do que estava lá (nada é jogado fora) e
@@ -45,7 +49,7 @@ function save() {
 const localDay = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const autoKeys = () => Object.keys(localStorage).filter(k => k.startsWith(AUTO_PREFIX)).sort().reverse();
 function autoBackup() {
-  if (loadProblem || !state.items.length) return;
+  if (loadProblem || !STATE_KEYS.some(k => state[k].length)) return;
   const key = AUTO_PREFIX + localDay();
   if (localStorage.getItem(key)) return;
   try { localStorage.setItem(key, JSON.stringify(state)); } catch { return; }
@@ -180,16 +184,16 @@ function toast(msg, undo, extra) {
 }
 
 /* ================= Navegação ================= */
-const TITLES = { login: 'Hábitos e Rotinas', cards: 'Meus cards', metas: 'Metas e desafios', diario: 'Diário de reflexão', resumo: 'Resumo', ajustes: 'Ajustes' };
-let currentView = 'cards';
+const TITLES = { login: 'Norte', hoje: 'Hoje', cards: 'Hábitos', metas: 'Metas', eu: 'Eu', ajustes: 'Ajustes' };
+let currentView = 'hoje';
 function go(view) {
   currentView = view;
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   $('#screen-title').textContent = TITLES[view];
-  $('#screen-sub').textContent = view === 'cards' ? new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
-  $('#fab').hidden = view !== 'cards' && view !== 'metas';
-  $('#fab').setAttribute('aria-label', view === 'metas' ? 'Nova meta' : 'Novo card');
+  $('#screen-sub').textContent = view === 'hoje' ? new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+  $('#fab').hidden = !FAB[view];
+  $('#fab').setAttribute('aria-label', FAB[view]?.[0] || '');
   $('#tabbar').hidden = view === 'login';
   render();
   window.scrollTo(0, 0);
@@ -198,11 +202,24 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 
 function render() {
   afterChange();
-  if (currentView === 'cards') { renderCheckin(); renderRoutine(); renderCards(); renderReminderBanner(); }
-  if (currentView === 'metas') { renderChallenges(); renderGoals(); }
-  if (currentView === 'diario') renderReflections();
-  if (currentView === 'resumo') { renderForecast(); renderStats(); }
-  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderReminders(); renderBackups(); renderLock(); }
+  document.body.classList.toggle('no-money', !moneyOn());
+  if (currentView === 'hoje') { vida.renderHoje(); renderRoutine(); renderReminderBanner(); }
+  if (currentView === 'cards') { renderCards(); renderChallenges(); renderGoals(); }
+  if (currentView === 'metas') vida.renderMetas();
+  if (currentView === 'eu') vida.renderEu();
+  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderMoneyToggle(); renderReminders(); renderBackups(); renderLock(); }
+  vida.refreshSheets();
+}
+/* Dinheiro e tempo gastos: agora são opcionais (aparecem só para quem usa) */
+const MONEY_KEY = 'habitos-rotinas:economia';
+function moneyOn() {
+  const v = localStorage.getItem(MONEY_KEY);
+  return v == null ? state.items.some(i => isBad(i) && (i.cost > 0 || i.minutes > 0)) : v === '1';
+}
+function renderMoneyToggle() {
+  const c = $('#money-toggle'); if (!c) return;
+  c.checked = moneyOn();
+  c.onchange = () => { localStorage.setItem(MONEY_KEY, c.checked ? '1' : '0'); render(); };
 }
 
 /* ================= Cards ================= */
@@ -223,8 +240,8 @@ function renderCards() {
   const third = timeMonth > 0
     ? `<b>${hoursText(timeMonth)}</b><small>de tempo no mês</small>`
     : lastBad
-    ? `<b>${clean === 0 ? 'hoje' : `${clean} ${clean === 1 ? 'dia' : 'dias'}`}</b><small>${clean === 0 ? 'última recaída' : 'sem recaída'}</small>`
-    : `<b>${num(bad.reduce((s, i) => s + itemSpend(i.id, ms).count, 0))}</b><small>recaídas no mês</small>`;
+    ? `<b>${clean === 0 ? 'hoje' : `${clean} ${clean === 1 ? 'dia' : 'dias'}`}</b><small>${clean === 0 ? 'último deslize' : 'sem deslize'}</small>`
+    : `<b>${num(bad.reduce((s, i) => s + itemSpend(i.id, ms).count, 0))}</b><small>deslizes no mês</small>`;
   $('#today-summary').innerHTML = `
     <div class="stat"><b>${money(spentMonth)}</b><small>gasto no mês</small></div>
     <div class="stat"><b>${money(yearFcast)}</b><small>previsão no ano</small></div>
@@ -448,7 +465,7 @@ function triggersHtml(logs, withTips = true) {
       <div class="meter"><i style="width:${n / max * 100}%"></i></div></div>
     ${withTips && i < 2 && trigInfo(t).tip ? `<p class="trig-tip">💡 ${esc(trigInfo(t).tip)}</p>` : ''}`).join('');
   const when = whenText(st);
-  return (st.top.length ? rows : '<p class="muted">Marque o motivo ao registrar uma recaída para ver seus gatilhos aqui.</p>') +
+  return (st.top.length ? rows : '<p class="muted">Marque o motivo ao registrar para ver seus gatilhos aqui.</p>') +
     (when ? `<p class="trig-when">${when}</p>` : '') +
     (st.top.length && st.tagged < st.total ? `<p class="muted small">${st.tagged} de ${st.total} registros com gatilho marcado.</p>` : '');
 }
@@ -595,6 +612,12 @@ function renderRoutine() {
     $$('[data-rpre]', box).forEach(b => b.onclick = () => { box.dataset.adding = '1'; addRoutineItem(PRESETS[+b.dataset.rpre]); });
     $('#routine-other').onclick = () => openItem(null, { emoji: '✅', name: '', kind: 'rotina', unit: 'vez', cost: 0, minutes: 0, health: 0 });
   };
+  if (!items.length && box.dataset.build !== '1') {
+    box.className = 'panel routine routine-cta';
+    box.innerHTML = '<button type="button" class="routine-start" id="routine-start">✅ <span>Montar uma rotina diária</span><small>Água, sono, remédio… um checklist simples</small></button>';
+    $('#routine-start').onclick = () => { box.dataset.build = '1'; renderRoutine(); };
+    return;
+  }
   if (!items.length) {
     box.className = 'panel routine';
     box.innerHTML = `
@@ -737,13 +760,20 @@ function fillItemForm(it) {
   f.minutes.value = it.minutes > 0 ? (KINDS[it.kind].bad ? Math.round(it.minutes / 60 * 2) / 2 : it.minutes) : '';
   f.health.value = String(it.health > 0 ? it.health : 3);
   f.why.value = it.why || '';
+  f.objId.innerHTML = '<option value="">Nenhuma</option>' + state.objetivos.filter(o => o.status === 'andamento' || o.status === 'nao_iniciada' || o.id === it.objId)
+    .map(o => `<option value="${o.id}">${esc(o.titulo)}</option>`).join('');
+  f.objId.value = it.objId && state.objetivos.some(o => o.id === it.objId) ? it.objId : '';
+  const vals = state.ident.filter(x => x.secao === 'valor').map(x => x.texto);
+  if (it.valor && !vals.includes(it.valor)) vals.push(it.valor);
+  f.valor.innerHTML = '<option value="">Nenhum</option>' + vals.map(v => `<option>${esc(v)}</option>`).join('');
+  f.valor.value = it.valor || '';
   f.level.value = it.level || 3; $('#level-out').value = f.level.value;
   updateItemForm();
 }
 
 function openItem(id, preset) {
   editingId = id || null;
-  const it = id ? item(id) : { emoji: '⭐', name: '', kind: 'vicio', impact: 'dinheiro', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 3, why: '', ...(preset || {}) };
+  const it = id ? item(id) : { emoji: '⭐', name: '', kind: 'habito', impact: 'dinheiro', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 3, why: '', ...(preset || {}) };
   $('#dlg-item-title').textContent = id ? 'Editar card' : 'Novo card';
   $('#btn-save-item').textContent = id ? 'Salvar' : 'Criar';
   $('#presets-box').hidden = !!id || !!preset;
@@ -754,7 +784,9 @@ function openItem(id, preset) {
   $('#btn-delete-item').hidden = !id;
   dlgItem.showModal();
 }
-$('#fab').onclick = () => currentView === 'metas' ? openGoal() : openItem();
+const FAB = { hoje: ['Nova tarefa', () => vida.openTask()], metas: ['Nova meta', () => vida.openObj()], cards: ['Novo card', () => openItem()] };
+$('#fab').onclick = () => FAB[currentView]?.[1]();
+$('#btn-new-goal').onclick = () => openGoal();
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-preset]'); if (!b) return;
   const p = PRESETS[+b.dataset.preset];
@@ -771,7 +803,7 @@ formItem.onsubmit = e => {
     cost: !bad || imp === 'dinheiro' ? parseFloat(f.cost.value) || 0 : 0,
     minutes: !bad ? parseFloat(f.minutes.value) || 0 : imp === 'tempo' ? (parseFloat(f.minutes.value) || 0) * 60 : 0,
     health: bad ? +f.health.value : 0,
-    limit: null, why: f.why.value.trim(),
+    limit: null, why: f.why.value.trim(), objId: f.objId.value || null, valor: f.valor.value || null,
   };
   if (editingId) Object.assign(item(editingId), data);
   else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
@@ -943,7 +975,7 @@ formRef.onsubmit = e => {
     mood: +formRef.mood.value, text: formRef.text.value.trim(),
   });
   save();
-  if (currentView !== 'diario') go('diario'); else render();
+  if (currentView !== 'eu') { vida.showEuTab('reflexoes'); go('eu'); } else render();
 };
 
 function renderReflections() {
@@ -954,7 +986,7 @@ function renderReflections() {
     return `<article class="entry">
       <header><span>${MOODS[r.mood]} ${fmtDate(r.ts)}${it ? ` · ${esc(it.emoji)} ${esc(it.name)}` : ''}</span>
       <button class="del" data-del-ref="${r.id}" aria-label="Apagar">🗑️</button></header>
-      <p>${esc(r.text)}</p></article>`;
+      ${r.text.startsWith('🧭 ') ? (({ q, a }) => `<p><small class="muted">🧭 ${esc(q)}</small>${a ? `<br>${esc(a)}` : ''}</p>`)(vida.parseReaf(r.text)) : `<p>${esc(r.text)}</p>`}</article>`;
   }).join('');
   $$('[data-del-ref]').forEach(b => b.onclick = () => {
     if (!confirm('Apagar esta reflexão?')) return;
@@ -1280,7 +1312,7 @@ function renderForecast() {
     </div>` : ''}
     ${bad.length ? '<div class="panel" id="spend-chart"></div>' : ''}
     ${bad.length ? moodPanelHtml() : ''}
-    ${bad.length ? `<div class="panel"><h2>⚡ Gatilhos das recaídas</h2>${triggersHtml(state.logs.filter(l => bad.some(i => i.id === l.itemId)))}</div>` : ''}
+    ${bad.length ? `<div class="panel"><h2>⚡ Gatilhos</h2>${triggersHtml(state.logs.filter(l => bad.some(i => i.id === l.itemId)))}</div>` : ''}
     <details class="panel sim-det">
       <summary><h2>🧮 Simulador</h2><span class="muted">e se fosse outro valor por semana?</span></summary>
       <label>Gasto por semana (R$)<input id="sim-week" type="number" min="0" step="1" inputmode="decimal" value="${w ? Math.round(w) : 100}"></label>
@@ -1622,7 +1654,7 @@ function chDetailHtml(it) {
   const c = state.challenges.find(x => x.itemId === it.id && !x.endedAt);
   return `<div class="ch-detail">${c ? chHtml(c)
     : `<p class="muted ch-explain">${isBad(it)
-        ? `Desafie-se a ficar um tempo sem ${esc(it.name.toLowerCase())}: 7, 30, 90 dias ou quantos quiser. Se registrar uma recaída, o desafio para e você pode recomeçar.`
+        ? `Desafie-se a ficar um tempo sem ${esc(it.name.toLowerCase())}: 7, 30, 90 dias ou quantos quiser. Se registrar, o desafio para e você pode recomeçar.`
         : `Desafie-se a fazer ${esc(it.name.toLowerCase())} todos os dias por 7, 30, 90 dias ou quantos quiser. Se um dia passar em branco, o desafio para.`}</p>
       <button type="button" class="btn block ch-new" data-ch-act="new" data-item="${it.id}">🏁 Criar um desafio${isBad(it) ? ` · dias sem ${esc(it.name.toLowerCase())}` : ''}</button>`}</div>`;
 }
@@ -1640,11 +1672,35 @@ function renderChallenges() {
   box.innerHTML = `
     <div class="ch-section-head"><h2>🏁 Desafios</h2><button type="button" class="btn" data-ch-act="new">＋ Novo desafio</button></div>
     ${cur.length ? `<div class="list">${cur.map(chHtml).join('')}</div>`
-      : `<p class="muted ch-empty">Desafie-se: <b>30 dias sem</b> um vício ou <b>30 dias seguidos</b> de um hábito bom. Você escolhe quantos dias.</p>`}
+      : `<p class="muted ch-empty">Um desafio é um compromisso curto com você mesmo. Comece por um destes ou crie o seu:</p>
+        <div class="presets left">${CH_TPL.map((t, i) => `<button type="button" class="preset" data-chtpl="${i}">${t.emoji} ${t.days} dias ${t.kind === 'habito' ? 'de' : 'sem'} ${t.label}</button>`).join('')}</div>`}
     ${old.length ? `<details class="ch-old"><summary>Desafios anteriores (${old.length}${won ? ` · ${won} concluído${won === 1 ? '' : 's'}` : ''})</summary>
       ${old.map(c => `<div class="log-row"><span>${esc(chTitle(c))}<br><small class="muted">${shortDate(c.startedAt)} → ${shortDate(c.endedAt)} · ${chResult(c)}</small></span></div>`).join('')}
     </details>` : ''}`;
 }
+
+const CH_TPL = [
+  { emoji: '🎯', name: 'Disciplina', label: 'disciplina', days: 7, kind: 'habito', unit: 'dia' },
+  { emoji: '🧹', name: 'Organização', label: 'organização', days: 21, kind: 'habito', unit: 'vez' },
+  { emoji: '📚', name: 'Leitura', label: 'leitura', days: 30, kind: 'habito', unit: 'página' },
+  { emoji: '💼', name: 'Foco profissional', label: 'foco profissional', days: 30, kind: 'habito', unit: 'bloco' },
+  { emoji: '🏃', name: 'Atividade física', label: 'atividade física', days: 15, kind: 'habito', unit: 'treino' },
+  { emoji: '⏳', name: 'Procrastinação', label: 'procrastinação', days: 7, kind: 'habito_ruim', unit: 'vez', impact: 'energia' },
+];
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-chtpl]'); if (!b) return;
+  const t = CH_TPL[+b.dataset.chtpl];
+  let it = state.items.find(i => i.name.toLowerCase() === t.name.toLowerCase());
+  if (!it) {
+    const bad = KINDS[t.kind].bad;
+    it = { id: uid(), createdAt: Date.now(), emoji: t.emoji, name: t.name, kind: t.kind, impact: bad ? t.impact : null, color: null, level: 3,
+      goal: bad ? t.impact : 'aumentar', unit: t.unit, cost: 0, minutes: 0, health: 0, limit: null, why: '' };
+    state.items.push(it);
+  }
+  const n = { id: uid(), itemId: it.id, days: t.days, startedAt: Date.now(), endedAt: null };
+  state.challenges.push(n); save(); render();
+  toast(`🏁 Desafio começou: ${chTitle(n)}. Dia 1!`);
+});
 
 /* ---------- Criar desafio ---------- */
 const dlgCh = $('#dlg-challenge'), formCh = $('#form-challenge');
@@ -1656,7 +1712,7 @@ function updateChPreview() {
   const start = formCh.start.value === 'amanha' ? startOfDay() + DAY : startOfDay();
   const end = start + (n - 1) * DAY;
   $('#ch-preview').innerHTML = isBad(it)
-    ? `<b>${n} dias sem ${esc(it.emoji)} ${esc(it.name)}</b>, de ${shortDate(start)} a ${shortDate(end)}.<br>Se você registrar uma recaída, o desafio para e você pode recomeçar.`
+    ? `<b>${n} dias sem ${esc(it.emoji)} ${esc(it.name)}</b>, de ${shortDate(start)} a ${shortDate(end)}.<br>Se você registrar, o desafio para e você pode recomeçar.`
     : `<b>${n} dias seguidos de ${esc(it.emoji)} ${esc(it.name)}</b>, de ${shortDate(start)} a ${shortDate(end)}.<br>Marque pelo menos uma vez por dia. Se um dia passar em branco, o desafio para.`;
 }
 function openChallenge(itemId) {
@@ -1711,7 +1767,7 @@ document.addEventListener('click', e => {
 /* ================= Lembretes diários ================= */
 const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
-const MOOD_REMINDER = { label: '😊 Humor da noite', hora: '21:00', texto: 'Como foi seu dia? Toque e marque seu humor 😊' };
+const MOOD_REMINDER = { label: '🧭 Pergunta do dia', hora: '08:00', texto: '🧭 Sua pergunta do dia: como está seu humor e quem você escolhe ser hoje?' };
 const isMoodReminder = r => /humor/i.test(r.texto || '');
 const REMINDER_PRESETS = [
   MOOD_REMINDER,
@@ -1849,7 +1905,7 @@ async function enableMoodReminder() {
   if (existing) { existing.ativo = true; save(); await renderReminders(); }
   else await addReminder(MOOD_REMINDER);
   $('#panel-reminders').scrollIntoView({ behavior: 'smooth' });
-  if (await pushState() === 'on') toast('🔔 Às 21h o app vai perguntar do seu humor. Dá para mudar o horário aqui.');
+  if (await pushState() === 'on') toast('🔔 Às 8h o app traz sua pergunta do dia. Dá para mudar o horário aqui.');
 }
 
 /* ---------- Lembrete de um card (hábitos bons e rotina) ---------- */
@@ -1923,12 +1979,8 @@ function fromReminder(hash = '') {
     const b = $('#btn-log-detail'); b?.classList.add('pulse');
     return;
   }
-  go('cards');
-  const box = $('#checkin');
-  if (!todayCheckin() && box && !box.hidden) {
-    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    box.classList.remove('pulse'); void box.offsetWidth; box.classList.add('pulse');
-  }
+  go('hoje');
+  if (!todayCheckin()) whenUnlocked(vida.openReaf);
 }
 const REM_HASH = /^#(lembrete|card=.+)$/;
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'lembrete') fromReminder(e.data.hash); });
@@ -1948,7 +2000,7 @@ $('#btn-push').onclick = async () => {
 };
 $('#btn-test-push').onclick = async () => {
   const reg = await navigator.serviceWorker.ready;
-  reg.showNotification('Hábitos e Rotinas', { body: 'É assim que seus lembretes vão aparecer 🔔', icon: 'icon-192.png', badge: 'badge-96.png', tag: 'teste' });
+  reg.showNotification('Norte', { body: 'É assim que seus lembretes vão aparecer 🔔', icon: 'icon-192.png', badge: 'badge-96.png', tag: 'teste' });
 };
 
 // convite discreto na tela de cards
@@ -1994,8 +2046,8 @@ $('#input-import').onchange = async e => {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.items)) throw new Error();
     if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-    state.items = d.items; state.logs = d.logs || []; state.reflections = d.reflections || []; state.goals = d.goals || []; state.reminders = d.reminders || []; state.moods = d.moods || []; state.challenges = d.challenges || [];
-    save(); toast('Backup importado'); go('cards');
+    Object.assign(state, normState(d));
+    save(); toast('Backup importado'); go('hoje');
   } catch { alert('Arquivo de backup inválido.'); }
   e.target.value = '';
 };
@@ -2129,9 +2181,9 @@ function renderLock() {
 lockNow(); // ao abrir o app
 
 $('#btn-reset').onclick = () => {
-  if (!confirm('Apagar TODOS os cards, registros e reflexões? Isso não pode ser desfeito.')) return;
+  if (!confirm('Apagar TODOS os dados (identidade, metas, tarefas, hábitos, registros e reflexões)? Isso não pode ser desfeito.')) return;
   sync.allowWipe();
-  state.items = []; state.logs = []; state.reflections = []; state.goals = []; state.reminders = []; state.moods = []; state.challenges = []; save(); go('cards');
+  Object.assign(state, emptyState()); save(); go('hoje');
 };
 
 /* ================= Conta / sincronização ================= */
@@ -2153,7 +2205,7 @@ const syncHooks = {
   onRecovered: () => setTimeout(() => toast('☁️ Os dados deste aparelho estavam incompletos. Recuperamos tudo da nuvem.'), 1500),
   getState: () => state,
   setState: s => {
-    state = { items: s.items, logs: s.logs, reflections: s.reflections, goals: s.goals || [], reminders: s.reminders || [], moods: s.moods || [], challenges: s.challenges || [] };
+    state = normState(s);
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     render();
   },
@@ -2196,7 +2248,7 @@ $('#form-login').onsubmit = async e => {
     if (mode === 'up') await sync.signUp(email, pass); else await sync.signIn(email, pass);
     f.reset(); setLoginMode('in'); refreshPushSubscription();
     $('#sync-dot').hidden = false;
-    go('cards');
+    go('hoje');
     maybeWelcome();
   } catch (ex) {
     err.textContent = ex.message; err.hidden = false;
@@ -2220,10 +2272,10 @@ function openPick(kind) {
   const list = state.items.filter(i => isBad(i) === bad);
   if (!list.length) {
     go('cards');
-    toast(bad ? 'Você ainda não tem cards de vício ou hábito ruim.' : 'Você ainda não tem hábitos bons ou rotina.');
+    toast(bad ? 'Você ainda não acompanha nada que quer reduzir.' : 'Você ainda não tem hábitos ou rotina.');
     return openItem(null, bad ? undefined : { kind: 'habito' });
   }
-  $('#pick-title').textContent = bad ? '✋ Registrar recaída' : '✅ Marcar como feito';
+  $('#pick-title').textContent = bad ? '✋ Registrar' : '✅ Marcar como feito';
   $('#pick-list').innerHTML = list.map(it => {
     const done = !bad && doneOn(it.id, today), s = streak(it);
     return `<button type="button" class="pick-row ${done ? 'done' : ''}" style="--k:${cardColor(it)}" data-pick="${it.id}">
@@ -2241,87 +2293,132 @@ function whenUnlocked(fn) { if (dlgLock.open) dlgLock.addEventListener('close', 
 function runShortcut(a) {
   if (currentView === 'login') return;
   if (a === 'recaida' || a === 'habito') openPick(a);
-  else if (a === 'humor') fromReminder();
+  else if (a === 'humor' || a === 'pergunta') { go('hoje'); vida.openReaf(); }
+  else if (a === 'tarefa') { go('hoje'); vida.openTask(); }
   else if (a === 'novo') { go('cards'); openItem(); }
 }
 
-/* ================= Boas-vindas (primeiro uso) ================= */
+/* ================= Boas-vindas (primeiro uso e quem já usava a versão anterior) ================= */
 const WELCOME_KEY = 'habitos-rotinas:boas-vindas';
+const V2_KEY = 'habitos-rotinas:norte';
 const dlgWelcome = $('#dlg-welcome');
-let wStep = 0, wPicked = new Set(), wRemind = '21:00';
+let wStep = 0, wSteps = [], wUpgrade = false;
+let w = null; // respostas: quem quero ser, valores, meta, hábitos, lembrete
 const wCanRemind = () => sync.enabled && !!sync.user && pushSupported;
-const wTotal = () => (wCanRemind() ? 3 : 2);
 
-function openWelcome() { wStep = 0; wPicked = new Set(); renderWelcome(); if (!dlgWelcome.open) dlgWelcome.showModal(); }
+function openWelcome(upgrade = false) {
+  wUpgrade = upgrade; wStep = 0;
+  w = { who: '', vals: new Set(), custom: '', goal: '', area: '', picked: new Set(), remind: '08:00' };
+  const hasGood = state.items.some(i => !isBad(i));
+  wSteps = ['quem', 'valores', 'meta', ...(hasGood ? [] : ['habitos']), ...(wCanRemind() && !state.reminders.length ? ['lembrete'] : [])];
+  renderWelcome();
+  if (!dlgWelcome.open) dlgWelcome.showModal();
+}
+function wRead() {
+  const b = $('#welcome-body');
+  if ($('#w-who', b)) w.who = $('#w-who', b).value;
+  if ($('#w-goal', b)) w.goal = $('#w-goal', b).value;
+  if ($('#w-custom', b)) w.custom = $('#w-custom', b).value;
+  if ($('#w-time', b)) w.remind = $('#w-time', b).value || '08:00';
+}
 function renderWelcome() {
-  const n = wTotal(), body = $('#welcome-body'), last = wStep === n - 1;
-  const chips = ok => PRESETS.map((p, i) => [p, i]).filter(([p]) => ok(p)).map(([p, i]) =>
-    `<button type="button" class="preset w-chip ${wPicked.has(i) ? 'on' : ''}" data-w="${i}" aria-pressed="${wPicked.has(i)}">${p.emoji} ${p.name}</button>`).join('');
+  const n = wSteps.length, step = wSteps[wStep], body = $('#welcome-body'), last = wStep === n - 1;
   const dots = `<div class="w-dots" aria-label="Passo ${wStep + 1} de ${n}">${Array.from({ length: n }, (_, i) => `<i class="${i === wStep ? 'on' : i < wStep ? 'done' : ''}"></i>`).join('')}</div>`;
-  body.innerHTML = dots + [
-    `<div class="w-hero">👋</div><h2>Bem-vindo!</h2><p class="w-q">O que você quer <b>reduzir ou parar</b>?</p>
-     <p class="muted small">Toque em quantos quiser. Dá para mudar depois.</p><div class="presets w-chips">${chips(p => KINDS[p.kind].bad)}</div>`,
-    `<div class="w-hero">🌱</div><h2>E o que quer fazer mais?</h2><p class="muted small">Hábitos bons e itens da rotina do dia.</p>
-     <div class="presets w-chips">${chips(p => !KINDS[p.kind].bad)}</div>`,
-    `<div class="w-hero">🔔</div><h2>Um lembrete por dia?</h2><p class="muted small">O app te avisa para registrar o dia. Dá para mudar em Ajustes.</p>
-     <label class="w-time">Horário<input type="time" id="w-time" value="${wRemind}"></label>`,
-  ][wStep];
-  const remindStep = wStep === 2;
+  const chip = (attr, key, label, on) => `<button type="button" class="preset w-chip ${on ? 'on' : ''}" ${attr}="${esc(key)}" aria-pressed="${on}">${label}</button>`;
+  const views = {
+    quem: `<div class="w-hero">🧭</div><h2>${wUpgrade ? 'O app mudou' : 'Bem-vindo ao Norte'}</h2>
+      ${wUpgrade ? '<p class="muted small">Agora ele é sua central de desenvolvimento pessoal. Seus hábitos, registros e desafios continuam aqui.</p>' : '<p class="muted small">Um lugar para lembrar quem você é, decidir o que importa e transformar isso em ações.</p>'}
+      <p class="w-q">Em uma frase: <b>quem você quer se tornar?</b></p>
+      <textarea id="w-who" rows="3" maxlength="300" placeholder="Ex.: Uma pessoa calma, presente com a família e que cumpre o que promete.">${esc(w.who)}</textarea>`,
+    valores: `<div class="w-hero">💎</div><h2>O que é mais importante para você?</h2><p class="muted small">Escolha até 5 valores. Eles vão te lembrar do que guia suas decisões.</p>
+      <div class="presets w-chips">${vida.VALORES_SUG.map(v => chip('data-wv', v, esc(v), w.vals.has(v))).join('')}</div>
+      <input id="w-custom" maxlength="40" placeholder="Outro valor (opcional)" value="${esc(w.custom)}">`,
+    meta: `<div class="w-hero">🎯</div><h2>Uma meta que importa agora</h2><p class="muted small">Só uma, para começar. Você detalha depois.</p>
+      <input id="w-goal" maxlength="120" placeholder="Ex.: Correr 5 km, organizar minhas finanças" value="${esc(w.goal)}">
+      <div class="presets w-chips">${vida.AREAS.map(a => chip('data-wa', a.id, `${a.e} ${a.n}`, w.area === a.id)).join('')}</div>`,
+    habitos: `<div class="w-hero">🌱</div><h2>Hábitos que te ajudam</h2><p class="muted small">Toque nos que quiser acompanhar. Dá para mudar depois.</p>
+      <div class="presets w-chips">${PRESETS.map((p, i) => [p, i]).filter(([p]) => !KINDS[p.kind].bad).map(([p, i]) => chip('data-w', i, `${p.emoji} ${p.name}`, w.picked.has(i))).join('')}</div>`,
+    lembrete: `<div class="w-hero">🔔</div><h2>Uma pergunta por dia?</h2><p class="muted small">Um aviso com sua pergunta do dia, para começar o dia lembrando de quem você é.</p>
+      <label class="w-time">Horário<input type="time" id="w-time" value="${w.remind}"></label>`,
+  };
+  body.innerHTML = dots + views[step];
+  const remindStep = step === 'lembrete';
   $('#welcome-actions').innerHTML = `
     ${wStep > 0 ? '<button type="button" class="btn" id="w-back">Voltar</button>' : ''}
     <span class="grow"></span>
-    ${remindStep ? '<button type="button" class="btn" id="w-no">Agora não</button>' : ''}
+    <button type="button" class="btn" id="w-no">${remindStep ? 'Agora não' : 'Pular'}</button>
     <button type="button" class="btn primary" id="w-next">${remindStep ? '🔔 Ativar' : last ? 'Pronto' : 'Continuar'}</button>`;
-  $$('[data-w]', body).forEach(b => b.onclick = () => {
-    const i = +b.dataset.w;
-    if (wPicked.has(i)) wPicked.delete(i); else wPicked.add(i);
-    b.classList.toggle('on', wPicked.has(i)); b.setAttribute('aria-pressed', wPicked.has(i));
+  const toggle = (set, attr) => $$(`[${attr}]`, body).forEach(b => b.onclick = () => {
+    const k = attr === 'data-w' ? +b.getAttribute(attr) : b.getAttribute(attr);
+    if (set.has(k)) set.delete(k); else if (attr !== 'data-wv' || set.size < 5) set.add(k);
+    b.classList.toggle('on', set.has(k)); b.setAttribute('aria-pressed', set.has(k));
   });
-  $('#w-time')?.addEventListener('change', e => { wRemind = e.target.value || '21:00'; });
-  $('#w-back')?.addEventListener('click', () => { wStep--; renderWelcome(); });
-  $('#w-no')?.addEventListener('click', () => finishWelcome(false));
-  $('#w-next').onclick = () => (remindStep ? finishWelcome(true) : last ? finishWelcome(false) : (wStep++, renderWelcome()));
+  toggle(w.vals, 'data-wv'); toggle(w.picked, 'data-w');
+  $$('[data-wa]', body).forEach(b => b.onclick = () => { w.area = w.area === b.dataset.wa ? '' : b.dataset.wa; $$('[data-wa]', body).forEach(x => { x.classList.toggle('on', x.dataset.wa === w.area); x.setAttribute('aria-pressed', x.dataset.wa === w.area); }); });
+  $('#w-back')?.addEventListener('click', () => { wRead(); wStep--; renderWelcome(); });
+  const next = () => { wRead(); if (last) finishWelcome(remindStep); else { wStep++; renderWelcome(); } };
+  $('#w-no').onclick = () => {
+    if (remindStep) { wRead(); return finishWelcome(false); }
+    wRead();
+    if (step === 'quem') w.who = ''; if (step === 'valores') { w.vals.clear(); w.custom = ''; } if (step === 'meta') w.goal = ''; if (step === 'habitos') w.picked.clear();
+    if (last) finishWelcome(false); else { wStep++; renderWelcome(); }
+  };
+  $('#w-next').onclick = next;
+  setTimeout(() => $('textarea, input:not([type=time])', body)?.focus({ preventScroll: true }), 60);
 }
-$('#w-x').onclick = () => finishWelcome(false);
-dlgWelcome.addEventListener('cancel', e => { e.preventDefault(); finishWelcome(false); });
+$('#w-x').onclick = () => { wRead(); finishWelcome(false); };
+dlgWelcome.addEventListener('cancel', e => { e.preventDefault(); wRead(); finishWelcome(false); });
 
 async function finishWelcome(remind) {
-  localStorage.setItem(WELCOME_KEY, '1');
-  const made = [];
-  for (const i of [...wPicked].sort((a, b) => a - b)) {
+  localStorage.setItem(WELCOME_KEY, '1'); localStorage.setItem(V2_KEY, '1');
+  const now = Date.now(), parts = [];
+  if (w.who.trim()) { state.ident.push({ id: uid(), secao: 'quero_ser', pergunta: 'Que tipo de pessoa desejo ser?', texto: w.who.trim(), diario: true, ordem: 0, atualizado: now }); parts.push('identidade'); }
+  const vals = [...w.vals]; if (w.custom.trim() && !vals.includes(w.custom.trim())) vals.push(w.custom.trim());
+  vals.forEach((v, i) => state.ident.push({ id: uid(), secao: 'valor', pergunta: '', texto: v, diario: false, ordem: i, atualizado: now }));
+  if (vals.length) parts.push(vals.length === 1 ? '1 valor' : `${vals.length} valores`);
+  if (w.goal.trim()) { vida.newObj({ titulo: w.goal.trim(), area: w.area, prioridade: 'alta', foco: true }); parts.push('1 meta'); }
+  let made = 0;
+  for (const i of [...w.picked].sort((a, b) => a - b)) {
     const p = PRESETS[i];
     if (state.items.some(x => x.name.toLowerCase() === p.name.toLowerCase())) continue;
-    const bad = KINDS[p.kind].bad, imp = bad ? p.impact : null;
-    state.items.push({ id: uid(), createdAt: Date.now(), emoji: p.emoji, name: p.name, kind: p.kind, impact: imp, color: null,
-      level: 3, goal: imp || 'aumentar', unit: imp === 'tempo' ? 'min' : (p.unit || 'vez'), cost: p.cost || 0, minutes: p.minutes || 0,
-      health: bad ? p.health || 3 : 0, limit: null, why: '' });
-    made.push(p);
+    state.items.push({ id: uid(), createdAt: now, emoji: p.emoji, name: p.name, kind: p.kind, impact: null, color: null,
+      level: 3, goal: 'aumentar', unit: p.unit || 'vez', cost: p.cost || 0, minutes: p.minutes || 0, health: 0, limit: null, why: '' });
+    made++;
   }
-  if (remind) state.reminders.push({ id: uid(), hora: wRemind, dias: [0, 1, 2, 3, 4, 5, 6], texto: REMINDER_PRESETS[1].texto, ativo: true,
+  if (made) parts.push(made === 1 ? '1 hábito' : `${made} hábitos`);
+  if (remind) state.reminders.push({ id: uid(), hora: w.remind, dias: [0, 1, 2, 3, 4, 5, 6], texto: MOOD_REMINDER.texto, ativo: true,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
   save();
   if (dlgWelcome.open) dlgWelcome.close();
-  go('cards');
-  const msg = made.length ? `✨ ${made.length} card${made.length === 1 ? '' : 's'} criado${made.length === 1 ? '' : 's'}. Toque em +1 quando acontecer.` : 'Toque em ＋ quando quiser criar um card.';
+  go('hoje');
+  const msg = parts.length ? `✨ Pronto: ${parts.join(', ')}. Tudo pode ser ajustado em "Eu" e "Metas".` : 'Quando quiser, comece pela aba "Eu" ou crie uma meta.';
   if (remind) {
-    try { await enablePush(); toast(`🔔 Pronto! Todo dia às ${wRemind} o app te lembra.`); }
+    try { await enablePush(); toast(`🔔 Pronto! Todo dia às ${w.remind} chega sua pergunta do dia.`); }
     catch { toast('Lembrete criado. Ative as notificações em Ajustes → Lembretes.'); }
   } else toast(msg);
 }
-$('#btn-welcome').onclick = openWelcome;
+$('#btn-welcome')?.addEventListener('click', () => openWelcome());
 
-/** Primeiro uso: abre as boas-vindas (depois de ler a nuvem, para não aparecer para quem já tem dados). */
+const isBlank = () => !['items', 'objetivos', 'ident', 'tarefas'].some(k => state[k].length);
+/** Primeiro uso (ou primeira vez nesta versão): abre as boas-vindas depois de ler a nuvem. */
 async function maybeWelcome() {
-  if (currentView === 'login' || state.items.length || localStorage.getItem(WELCOME_KEY)) return false;
+  const want = () => currentView !== 'login' && (isBlank() ? !localStorage.getItem(WELCOME_KEY)
+    : !localStorage.getItem(V2_KEY) && !state.objetivos.length && !state.ident.length);
+  if (!want()) return false;
   if (sync.user) await Promise.race([sync.firstPull, new Promise(r => setTimeout(r, 5000))]).catch(() => {});
-  if (currentView === 'login' || state.items.length || localStorage.getItem(WELCOME_KEY)) return false;
-  whenUnlocked(openWelcome);
+  if (!want()) return false;
+  const upgrade = !isBlank();
+  whenUnlocked(() => openWelcome(upgrade));
   return true;
 }
 
 /* ================= Início ================= */
+vida.init({
+  st: () => state, save, render, toast, uid, go, celebrate, quickLog, streak, cardColor, setCheckin, todayCheckin, MOODS,
+  chStatus, chTitle, renderReflections, allowWipe: () => sync.allowWipe(), renderEconomia: () => { renderForecast(); renderStats(); },
+});
 (async () => {
-  go('cards');
+  go('hoje');
   if (sync.enabled) {
     const u = await sync.init(syncHooks);
     if (!u) go('login'); else { $('#sync-dot').hidden = false; render(); refreshPushSubscription(); }

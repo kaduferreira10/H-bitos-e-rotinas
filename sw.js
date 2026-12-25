@@ -1,6 +1,6 @@
 // Cache para funcionar offline. Mude a versão ao publicar mudanças.
-const CACHE = 'habitos-v31';
-const FILES = ['./', 'index.html', 'styles.css?v=31', 'app.js?v=31', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=31', 'sync.js?v=31', 'config.js?v=31', 'vendor/neon.js?v=31'];
+const CACHE = 'habitos-v32';
+const FILES = ['./', 'index.html', 'styles.css?v=32', 'app.js?v=32', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=32', 'sync.js?v=32', 'vida.js?v=32', 'config.js?v=32', 'vendor/neon.js?v=32'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -24,7 +24,7 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Hábitos e Rotinas', {
+  e.waitUntil(self.registration.showNotification(d.title || 'Norte', {
     body: d.body || 'Como foi seu dia? Toque para registrar.',
     icon: 'icon-192.png', badge: 'badge-96.png', tag: d.tag || 'lembrete',
     data: { url: d.url || './', hash: d.hash || 'lembrete' },
