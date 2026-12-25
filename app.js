@@ -1,5 +1,5 @@
-import * as sync from './sync.js?v=32';
-import * as vida from './vida.js?v=32';
+import * as sync from './sync.js?v=33';
+import * as vida from './vida.js?v=33';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -203,7 +203,7 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 function render() {
   afterChange();
   document.body.classList.toggle('no-money', !moneyOn());
-  if (currentView === 'hoje') { vida.renderHoje(); renderRoutine(); renderReminderBanner(); }
+  if (currentView === 'hoje') { vida.renderHoje(); renderRoutine(); renderReminderBanner(); $('#hab-box').hidden = $('#routine').hidden && $('#hoje-habitos').hidden; $('#hab-box').classList.toggle('both', !$('#routine').hidden && !$('#hoje-habitos').hidden); }
   if (currentView === 'cards') { renderCards(); renderChallenges(); renderGoals(); }
   if (currentView === 'metas') vida.renderMetas();
   if (currentView === 'eu') vida.renderEu();
@@ -316,7 +316,7 @@ function quickLog(id) {
   if (dlgDetail.open) openDetail(id);
   if (imp) askMood(log); // a janela abre antes do aviso, para o "Desfazer" ficar visível
   toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); if (dlgDetail.open) openDetail(id); },
-    imp ? null : { label: '📅 Foi outro dia', fn: () => askWhen(log) });
+    imp ? null : { label: '📅 Outro dia', fn: () => askWhen(log) });
   render(); // depois do aviso, para a comemoração de meta aparecer por cima
 }
 
@@ -2391,7 +2391,7 @@ async function finishWelcome(remind) {
   save();
   if (dlgWelcome.open) dlgWelcome.close();
   go('hoje');
-  const msg = parts.length ? `✨ Pronto: ${parts.join(', ')}. Tudo pode ser ajustado em "Eu" e "Metas".` : 'Quando quiser, comece pela aba "Eu" ou crie uma meta.';
+  const msg = parts.length ? '✨ Tudo pronto!' : 'Comece pela aba "Eu" quando quiser';
   if (remind) {
     try { await enablePush(); toast(`🔔 Pronto! Todo dia às ${w.remind} chega sua pergunta do dia.`); }
     catch { toast('Lembrete criado. Ative as notificações em Ajustes → Lembretes.'); }

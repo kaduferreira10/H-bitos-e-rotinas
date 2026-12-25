@@ -896,3 +896,30 @@ dialog.welcome { max-height: 96vh; }
 .routine-start { width: 100%; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; text-align: left; background: none; border: none; padding: 14px 16px; color: var(--text); font: inherit; font-size: 20px; cursor: pointer; }
 .routine-start span { font-size: 15px; font-weight: 600; }
 .routine-start small { grid-column: 2; color: var(--muted); font-size: 13px; }
+
+/* ===== v0.28: ajustes de design ===== */
+.hab-box { display: grid; gap: 0; }
+.hab-box[hidden] { display: none; }
+.hab-box .routine.panel { background: none; box-shadow: none; border: none; padding: 0; margin: 0; }
+.hab-box.both .routine.panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line, var(--surface-2)); border-radius: 0; }
+.hab-box .routine-start { padding: 4px 0; }
+.hab-box .routine-head h2 { font-size: 15px; }
+.obj-head { min-width: 0; }
+.obj-head h2 { overflow-wrap: anywhere; }
+.obj-res { margin: 6px 0 0; font-size: 14px; }
+.obj-acts { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.obj-acts .btn { padding: 8px 14px; flex: none; }
+.obj-edit { padding: 4px 2px; }
+.reorder-btn { display: block; margin: 10px 4px 0 auto; font-size: 14px; }
+.area-more { margin-top: 6px; }
+.id-line { width: 100%; display: grid; grid-template-columns: auto 1fr auto; column-gap: 10px; align-items: center; text-align: left; background: var(--surface); border: none; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; color: var(--text); font: inherit; cursor: pointer; }
+.id-line span { font-size: 20px; grid-row: span 2; }
+.id-line b { font-size: 15px; }
+.id-line small { grid-column: 2; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.id-line i { grid-row: 1 / span 2; grid-column: 3; font-style: normal; color: var(--primary); font-size: 20px; }
+.task-star { flex: none; width: 32px; height: 34px; border: none; background: none; color: var(--muted); font-size: 20px; cursor: pointer; }
+.task-star.on { color: var(--warn); }
+.task.main { background: color-mix(in srgb, var(--warn) 12%, transparent); border-radius: 12px; padding: 8px; margin: 2px -8px 6px; border-bottom: none; }
+.task.main .task-t { font-weight: 700; }
+.main-hint { margin: 8px 0 0; }
+.toast { font-size: 15px; }

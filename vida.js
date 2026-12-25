@@ -125,18 +125,23 @@ const areaOpts = (sel, withNone = true) => (withNone ? `<option value="">Sem ár
 const objOpts = sel => `<option value="">Nenhuma</option>` + ordenadas(objs().filter(o => ACTIVE(o) || o.id === sel)).map(o => `<option value="${o.id}" ${o.id === sel ? 'selected' : ''}>${area(o.area).e} ${esc(o.titulo)}</option>`).join('');
 
 /* ================= Tarefas ================= */
-function taskRow(t, { showObj = true } = {}) {
-  const o = obj(t.objId), late = !t.doneAt && t.data && t.data < today();
-  return `<div class="task ${t.doneAt ? 'done' : ''} p-${t.prioridade}" data-task="${t.id}">
+const MAIN_KEY = 'habitos-rotinas:principal';
+const mainId = () => { try { const m = JSON.parse(localStorage.getItem(MAIN_KEY)); return m?.day === today() ? m.id : null; } catch { return null; } };
+const setMain = id => localStorage.setItem(MAIN_KEY, JSON.stringify({ day: today(), id }));
+function taskRow(t, { showObj = true, star = false } = {}) {
+  const o = obj(t.objId), late = !t.doneAt && t.data && t.data < today(), main = star && mainId() === t.id;
+  return `<div class="task ${t.doneAt ? 'done' : ''} p-${t.prioridade} ${main ? 'main' : ''}" data-task="${t.id}">
     <button type="button" class="task-check" data-tcheck="${t.id}" aria-label="${t.doneAt ? 'Desmarcar' : 'Concluir'} ${esc(t.titulo)}">${t.doneAt ? '✓' : ''}</button>
     <button type="button" class="task-main" data-tedit="${t.id}"><span class="task-t">${esc(t.titulo)}</span>
       <small>${[t.prioridade === 'alta' ? '<b class="p-alta-t">Alta</b>' : '', late ? `<span class="late">atrasada · ${fmtDay(t.data)}</span>` : (t.data && t.data !== today() ? fmtDay(t.data) : ''), showObj && o ? `${area(o.area).e} ${esc(o.titulo)}` : ''].filter(Boolean).join(' · ')}</small></button>
+    ${star && !t.doneAt ? `<button type="button" class="task-star ${main ? 'on' : ''}" data-tmain="${t.id}" aria-label="${main ? 'Deixar de ser a principal' : 'Marcar como a principal de hoje'}" aria-pressed="${main}">${main ? '★' : '☆'}</button>` : ''}
     ${!t.doneAt && (late || t.data === today()) ? `<button type="button" class="task-later" data-tlater="${t.id}" aria-label="Passar para amanhã" title="Amanhã">→</button>` : ''}
   </div>`;
 }
 function bindTasks(root) {
   $$('[data-tcheck]', root).forEach(b => b.onclick = e => { e.stopPropagation(); toggleTask(b.dataset.tcheck); });
   $$('[data-tedit]', root).forEach(b => b.onclick = () => openTask(b.dataset.tedit));
+  $$('[data-tmain]', root).forEach(b => b.onclick = () => { const id = b.dataset.tmain; setMain(mainId() === id ? null : id); C.render(); });
   $$('[data-tlater]', root).forEach(b => b.onclick = () => {
     const t = S().tarefas.find(x => x.id === b.dataset.tlater), was = t.data;
     t.data = addDays(today(), 1); commit();
@@ -195,7 +200,9 @@ function meuDia() {
   const pend = ts.filter(t => !t.doneAt && t.data && t.data <= today());
   const feitas = ts.filter(t => t.doneAt && ymd(t.doneAt) === today());
   const ord = (a, b) => PRIOS.findIndex(p => p[0] === a.prioridade) - PRIOS.findIndex(p => p[0] === b.prioridade) || (a.data || '').localeCompare(b.data || '') || a.createdAt - b.createdAt;
-  return { pend: pend.sort(ord), feitas, semData: ts.filter(t => !t.doneAt && !t.data).length, futuras: ts.filter(t => !t.doneAt && t.data > today()).length };
+  const m = mainId(); pend.sort(ord);
+  const i = pend.findIndex(t => t.id === m); if (i > 0) pend.unshift(pend.splice(i, 1)[0]);
+  return { pend, feitas, semData: ts.filter(t => !t.doneAt && !t.data).length, futuras: ts.filter(t => !t.doneAt && t.data > today()).length };
 }
 export function openAllTasks() {
   const groups = () => {
@@ -254,22 +261,28 @@ export function openObj(id, preset = {}) {
   const isNew = !id;
   const o = isNew ? { titulo: '', area: '', prioridade: 'media', prazo: null, resultado: '', descricao: '', inicio: today(), status: 'andamento', ...preset } : obj(id);
   if (!o) return;
-  const d = sheet(`<div class="dt-head"><h2>${isNew ? 'Nova meta' : 'Meta'}</h2>${closeBtn}</div>
-    <form class="v-form" id="v-obj">
+  const fields = `
       <label>Qual é a meta?<input name="titulo" required maxlength="120" value="${esc(o.titulo)}" placeholder="Ex.: Correr 10 km, criar uma nova fonte de renda"></label>
       <div class="row"><label class="grow">Área da vida<select name="area">${areaOpts(o.area)}</select></label>
         <label class="w-date">Prazo<input type="date" name="prazo" value="${o.prazo || ''}"></label></div>
       <div><span class="v-lbl">Prioridade</span>${chipSel('prioridade', PRIOS, o.prioridade)}</div>
       ${isNew ? '' : `<label>Status<select name="status">${Object.entries(STATUS).map(([v, l]) => `<option value="${v}" ${v === o.status ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`}
-      <details class="more-det" ${o.resultado || o.descricao ? 'open' : ''}><summary>Resultado esperado e descrição</summary>
+      <details class="more-det" ${!isNew && (o.resultado || o.descricao) ? 'open' : ''}><summary>Resultado esperado e descrição</summary>
         <label>Como vou saber que cheguei lá?<input name="resultado" maxlength="200" value="${esc(o.resultado)}" placeholder="Ex.: R$ 2.000 por mês de renda extra"></label>
         <label>Descrição<textarea name="descricao" rows="3" placeholder="Por que isso importa para mim?">${esc(o.descricao)}</textarea></label>
         <label>Começou em<input type="date" name="inicio" value="${o.inicio || ''}"></label>
-      </details>
-      ${isNew ? '' : '<div id="v-obj-live"></div>'}
-      <div class="actions">${isNew ? '' : '<button type="button" class="btn danger" data-del>Excluir</button>'}<span class="grow"></span>
-        <button type="submit" class="btn primary">${isNew ? 'Criar meta' : 'Salvar'}</button></div>
-    </form>`, { cls: 'v-obj-sheet' });
+      </details>`;
+  const sub = !isNew && [`Prioridade ${PRIO_N[o.prioridade].toLowerCase()}`, o.prazo ? `até ${fmtDay(o.prazo)}` : '', o.status !== 'andamento' ? STATUS[o.status] : ''].filter(Boolean).join(' · ');
+  const d = sheet(isNew
+    ? `<div class="dt-head"><h2>Nova meta</h2>${closeBtn}</div>
+      <form class="v-form" id="v-obj">${fields}
+        <div class="actions"><span class="grow"></span><button type="submit" class="btn primary">Criar meta</button></div></form>`
+    : `<div class="dt-head"><div class="obj-head"><h2>${area(o.area).e} ${esc(o.titulo)}</h2><p class="muted small">${sub}</p>
+        ${o.resultado ? `<p class="obj-res">🎯 ${esc(o.resultado)}</p>` : ''}</div>${closeBtn}</div>
+      <div id="v-obj-live"></div>
+      <form class="v-form" id="v-obj"><details class="more-det obj-edit"><summary>✎ Editar meta</summary>${fields}
+        <div class="actions"><button type="button" class="btn danger" data-del>Excluir</button><span class="grow"></span><button type="submit" class="btn primary">Salvar</button></div>
+      </details></form>`, { cls: 'v-obj-sheet' });
   bindClose(d); bindChips(d);
   const f = $('#v-obj', d);
   if (isNew) setTimeout(() => f.titulo.focus(), 50);
@@ -279,9 +292,9 @@ export function openObj(id, preset = {}) {
     e.preventDefault();
     const data = read(); if (!data.titulo) return;
     const wasAlta = o.prioridade === 'alta' && !isNew;
-    if (isNew) { const n = newObj(data); d.close(); commit(); C.toast('Meta criada. Adicione etapas para virar um plano.', null, { label: 'Abrir', fn: () => openObj(n.id) }); }
+    if (isNew) { const n = newObj(data); d.close(); commit(); C.toast('Meta criada', null, { label: 'Abrir', fn: () => openObj(n.id) }); }
     else { Object.assign(o, data); setStatus(o, f.status.value); d.close(); commit(); }
-    if (data.prioridade === 'alta' && !wasAlta && altas().length > MAX_ALTA) setTimeout(() => C.toast(`Você tem ${altas().length} metas em prioridade alta. Vale revisar quais vêm primeiro?`, null, { label: 'Revisar', fn: () => { C.go('metas'); } }), 600);
+    if (data.prioridade === 'alta' && !wasAlta && altas().length > MAX_ALTA) setTimeout(() => C.toast(`${altas().length} metas em alta`, null, { label: 'Revisar', fn: () => { C.go('metas'); } }), 600);
   };
   if (isNew) return;
   $('[data-del]', d).onclick = () => {
@@ -299,7 +312,8 @@ export function openObj(id, preset = {}) {
     $('#v-obj-live', d).innerHTML = `
       <div class="v-sec"><div class="v-sec-h"><b>Progresso</b><span>${progresso(o)}%</span></div>${bar(progresso(o))}
         ${et.length ? '' : `<input type="range" min="0" max="100" step="5" value="${o.progresso ?? 0}" data-prog aria-label="Progresso manual"><small class="muted">Sem etapas, você mesmo ajusta o progresso.</small>`}
-        <label class="v-toggle"><input type="checkbox" data-foco ${o.foco ? 'checked' : ''} ${ACTIVE(o) ? '' : 'disabled'}> ★ Foco atual (aparece em Hoje)</label></div>
+        <div class="obj-acts"><label class="v-toggle"><input type="checkbox" data-foco ${o.foco ? 'checked' : ''} ${ACTIVE(o) ? '' : 'disabled'}> ★ Foco atual</label>
+        ${ACTIVE(o) ? '<button type="button" class="btn" data-concluir>✓ Concluir</button>' : ''}</div></div>
       <div class="v-sec"><div class="v-sec-h"><b>Etapas</b><span>${et.filter(e => e.doneAt).length}/${et.length}</span></div>
         <div class="steps">${et.map(e => `<div class="step ${e.doneAt ? 'done' : ''}"><button type="button" class="task-check" data-scheck="${e.id}" aria-label="Etapa ${esc(e.titulo)}">${e.doneAt ? '✓' : ''}</button><span>${esc(e.titulo)}</span>
           ${e.doneAt ? '' : `<button type="button" class="step-act" data-stask="${e.id}" title="Virar tarefa de hoje">＋ hoje</button>`}<button type="button" class="step-act" data-sdel="${e.id}" aria-label="Excluir etapa">✕</button></div>`).join('')}</div>
@@ -314,16 +328,17 @@ export function openObj(id, preset = {}) {
     $('[data-foco]', d).onchange = e => {
       o.foco = e.target.checked; touch(o); C.save(); C.render();
       const n = objs().filter(x => x.foco && ACTIVE(x)).length;
-      if (o.foco && n > 3) C.toast(`Você tem ${n} metas em foco. Poucas metas de cada vez costumam andar mais rápido.`);
+      if (o.foco && n > 3) C.toast(`${n} metas em foco: menos é mais`);
     };
+    $('[data-concluir]', d)?.addEventListener('click', () => { setStatus(o, 'concluida'); d.close(); commit(); C.celebrate(`🎉 Meta concluída: ${o.titulo}`); });
     $$('[data-scheck]', d).forEach(b => b.onclick = () => {
       const e = S().etapas.find(x => x.id === b.dataset.scheck); e.doneAt = e.doneAt ? null : Date.now(); touch(o);
       const allDone = etapasDe(o.id).every(x => x.doneAt);
       C.save(); C.render(); live();
-      if (e.doneAt && allDone && o.status !== 'concluida') C.toast('Todas as etapas feitas! Marcar a meta como concluída?', null, { label: 'Concluir', fn: () => { setStatus(o, 'concluida'); commit(); C.celebrate(`🎉 Meta concluída: ${o.titulo}`); d.close(); } });
+      if (e.doneAt && allDone && o.status !== 'concluida') C.toast('Etapas concluídas!', null, { label: 'Concluir meta', fn: () => { setStatus(o, 'concluida'); commit(); C.celebrate(`🎉 Meta concluída: ${o.titulo}`); d.close(); } });
     });
     $$('[data-sdel]', d).forEach(b => b.onclick = () => { C.allowWipe(); S().etapas = S().etapas.filter(x => x.id !== b.dataset.sdel); C.save(); C.render(); live(); });
-    $$('[data-stask]', d).forEach(b => b.onclick = () => { const e = S().etapas.find(x => x.id === b.dataset.stask); addTask(e.titulo, { objId: o.id, prioridade: o.prioridade }); C.save(); C.render(); live(); C.toast('Virou tarefa de hoje'); });
+    $$('[data-stask]', d).forEach(b => b.onclick = () => { const e = S().etapas.find(x => x.id === b.dataset.stask); addTask(e.titulo, { objId: o.id, prioridade: o.prioridade }); C.save(); C.render(); live(); C.toast('Adicionada ao dia'); });
     const add = () => { const inp = $('[data-snew]', d), v = inp.value.trim(); if (!v) return; S().etapas.push({ id: C.uid(), objId: o.id, titulo: v, ordem: etapasDe(o.id).length, doneAt: null }); touch(o); C.save(); C.render(); live(); $('[data-snew]', d).focus(); };
     $('[data-sadd]', d).onclick = add;
     $('[data-snew]', d).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
@@ -334,7 +349,7 @@ export function openObj(id, preset = {}) {
   live(); d.v_paint = live;
 }
 
-let metasMode = 'prioridade';
+let metasMode = 'prioridade', reordering = false, allAreas = false;
 export function renderMetas() {
   const box = $('#objs'); if (!box) return;
   const act = objs().filter(ACTIVE), paused = objs().filter(o => o.status === 'pausada'), done = objs().filter(o => o.status === 'concluida' || o.status === 'cancelada');
@@ -347,19 +362,24 @@ export function renderMetas() {
     for (const [p, n] of PRIOS) {
       const l = ordenadas(act.filter(o => o.prioridade === p));
       if (!l.length) continue;
-      html += `<h3 class="v-h3 p-${p}-h">${n} · ${l.length}</h3><div class="objs">${l.map(o => objRow(o, { reorder: l.length > 1 })).join('')}</div>`;
+      html += `<h3 class="v-h3 p-${p}-h">${n} · ${l.length}</h3><div class="objs">${l.map(o => objRow(o, { reorder: reordering && l.length > 1 })).join('')}</div>`;
     }
+    if (act.length > 1) html += `<button type="button" class="linkish reorder-btn" data-reorder>${reordering ? '✓ Pronto' : '↕ Reordenar'}</button>`;
     if (paused.length) html += `<h3 class="v-h3">Pausadas · ${paused.length}</h3><div class="objs">${paused.map(o => objRow(o)).join('')}</div>`;
     if (!act.length && !paused.length) html += `<div class="empty"><p><b>O que você quer construir?</b></p><p class="muted">Uma meta pode ser pequena ("ler 1 livro por mês") ou grande ("mudar de carreira"). Etapas transformam a meta em plano.</p></div>`;
   } else if (metasMode === 'areas') {
     html += `<p class="muted v-intro">Sua direção: como você quer que cada área da sua vida esteja. Toque em uma área para escrever.</p>`;
+    let hiddenN = 0;
     for (const a of AREAS) {
       const l = ordenadas(objs().filter(o => o.area === a.id && (ACTIVE(o) || o.status === 'pausada')));
       const vis = S().ident.find(x => x.secao === 'direcao' && x.pergunta === a.id);
+      if (!l.length && !vis && !allAreas) { hiddenN++; continue; }
       html += `<div class="area ${l.length || vis ? '' : 'vazia'}"><button type="button" class="area-h" data-area="${a.id}"><span>${a.e}</span><b>${a.n}</b><small>${l.length ? l.length + (l.length > 1 ? ' metas' : ' meta') : ''}</small></button>
         ${vis ? `<p class="area-vis">“${esc(vis.texto)}”</p>` : ''}
         ${l.length ? `<div class="objs">${l.map(o => objRow(o)).join('')}</div>` : ''}</div>`;
     }
+    if (hiddenN) html += `<button type="button" class="btn block area-more" data-allareas>＋ ${hiddenN === AREAS.length ? 'Escolher uma área' : `Outras áreas (${hiddenN})`}</button>`;
+    else if (allAreas) html += `<button type="button" class="linkish" data-allareas>Mostrar só as áreas que uso</button>`;
     const sem = objs().filter(o => !o.area && ACTIVE(o));
     if (sem.length) html += `<h3 class="v-h3">Sem área</h3><div class="objs">${sem.map(o => objRow(o)).join('')}</div>`;
   } else {
@@ -368,6 +388,8 @@ export function renderMetas() {
   box.innerHTML = html;
   $$('[data-mm]', box).forEach(b => b.onclick = () => { metasMode = b.dataset.mm; renderMetas(); });
   $$('[data-area]', box).forEach(b => b.onclick = () => openDirecao(b.dataset.area));
+  $('[data-reorder]', box)?.addEventListener('click', () => { reordering = !reordering; renderMetas(); });
+  $('[data-allareas]', box)?.addEventListener('click', () => { allAreas = !allAreas; renderMetas(); });
   bindObjs(box);
 }
 function openDirecao(aid) {
@@ -427,11 +449,13 @@ function identHtml() {
       : `<p class="muted small">O que é mais importante para você? Toque para adicionar:</p><div class="presets left">${VALORES_SUG.slice(0, 10).map(v => `<button type="button" class="preset" data-vsug="${esc(v)}">${esc(v)}</button>`).join('')}</div>`}</div>
     ${SECOES.map(s => {
       const l = identDe(s.id);
+      if (!l.length) return `<button type="button" class="id-line" data-inew="${s.id}" data-q="${esc(s.q[0])}"><span>${s.e}</span><b>${s.t}</b><small>${esc(s.q[0])}</small><i>＋</i></button>`;
       return `<div class="panel id-panel"><div class="v-sec-h"><h2>${s.e} ${s.t}</h2><button type="button" class="linkish" data-inew="${s.id}">＋ Escrever</button></div>
-        ${l.length ? `<div class="id-entries">${l.map(entry).join('')}</div>` : `<button type="button" class="id-hint" data-inew="${s.id}" data-q="${esc(s.q[0])}">${esc(s.q[0])}</button>`}</div>`;
+        <div class="id-entries">${l.map(entry).join('')}</div></div>`;
     }).join('')}
-    <div class="panel id-panel"><div class="v-sec-h"><h2>☀️ Minhas afirmações</h2><button type="button" class="linkish" data-inew="afirmacao">＋ Frase</button></div>
-      ${afs.length ? `<div class="id-entries">${afs.map(entry).join('')}</div>` : '<p class="muted small">Frases suas, com suas palavras, para lembrar de quem você é. Ex.: <em>"Eu cumpro o que prometo a mim mesmo."</em></p>'}</div>`;
+    ${afs.length ? `<div class="panel id-panel"><div class="v-sec-h"><h2>☀️ Minhas afirmações</h2><button type="button" class="linkish" data-inew="afirmacao">＋ Frase</button></div>
+      <div class="id-entries">${afs.map(entry).join('')}</div></div>`
+      : '<button type="button" class="id-line" data-inew="afirmacao"><span>☀️</span><b>Minhas afirmações</b><small>Ex.: "Eu cumpro o que prometo a mim mesmo."</small><i>＋</i></button>'}`;
 }
 
 /* ================= Pergunta do dia (reafirmação) ================= */
@@ -465,7 +489,7 @@ export function openReaf() {
     const text = `${REAF}${qq}\n${a}`;
     if (cur) { cur.text = text; if (m) cur.mood = m; }
     else S().reflections.push({ id: C.uid(), itemId: null, ts: Date.now(), mood: m || 3, text });
-    d.close(); commit(); C.toast('Reflexão do dia salva');
+    d.close(); commit(); C.toast('Salvo');
   };
 }
 
@@ -572,7 +596,7 @@ function dismiss(id) { localStorage.setItem(DISMISS_KEY, JSON.stringify({ day: t
 function focoAvisos(md) {
   const out = [], nA = altas().length, dis = dismissed();
   if (nA > MAX_ALTA) out.push(['altas', `⚖️ ${nA} metas em prioridade alta. Quais vêm primeiro?`, 'Revisar', () => C.go('metas')]);
-  if (md.pend.length > 7) out.push(['cheio', `📋 Dia cheio: ${md.pend.length} tarefas. Se pudesse fazer só uma, qual seria?`, null, null]);
+  if (md.pend.length > 7 && !md.pend.some(t => t.id === mainId())) out.push(['cheio', `📋 Dia cheio: ${md.pend.length} tarefas. Qual é a principal? Marque com ☆.`, null, null]);
   const st = objs().filter(o => o.foco && parada(o));
   if (st.length) out.push(['parada-' + st[0].id, `⏸️ "${st[0].titulo}" está sem avanço há ${STALE_DAYS}+ dias. Qual é o próximo passo?`, 'Abrir', () => openObj(st[0].id)]);
   return out.filter(([id]) => !dis.includes(id));
@@ -619,7 +643,8 @@ export function renderHoje() {
   // D. Meu Dia
   html += `<div class="panel v-panel"><div class="v-sec-h"><h2>Meu dia</h2><small class="muted">${md.pend.length + md.feitas.length ? `${md.feitas.length}/${md.pend.length + md.feitas.length}` : ''}</small></div>
     <form class="v-add" id="quick-task"><input name="t" placeholder="＋ Adicionar tarefa para hoje" maxlength="140" autocomplete="off" aria-label="Nova tarefa para hoje"><button class="btn" aria-label="Adicionar">＋</button></form>
-    <div class="tasks">${md.pend.map(t => taskRow(t)).join('')}${md.feitas.map(t => taskRow(t)).join('')}</div>
+    ${md.pend.length > 1 && !md.pend.some(t => t.id === mainId()) ? '<p class="muted small main-hint">☆ Toque na estrela da tarefa mais importante de hoje.</p>' : ''}
+    <div class="tasks">${md.pend.map(t => taskRow(t, { star: true })).join('')}${md.feitas.map(t => taskRow(t)).join('')}</div>
     ${!md.pend.length && !md.feitas.length ? '<p class="muted small">Quais são as 1 a 3 coisas mais importantes de hoje?</p>' : ''}
     ${md.futuras || md.semData ? `<button type="button" class="linkish" data-alltasks>Ver todas as tarefas (${md.futuras + md.semData} para depois)</button>` : ''}
   </div>`;
@@ -628,7 +653,7 @@ export function renderHoje() {
   const hb = $('#hoje-habitos');
   if (hb) {
     hb.hidden = !good.length;
-    hb.innerHTML = `<div class="v-sec-h"><h2>Hábitos de hoje</h2><small class="muted">${good.filter(h => doneToday(h.id)).length}/${good.length}</small></div>
+    hb.innerHTML = `<div class="v-sec-h"><h2>Hábitos e rotina</h2><small class="muted">${good.filter(h => doneToday(h.id)).length}/${good.length}</small></div>
       <div class="hab-row">${good.map(h => `<button type="button" class="hab ${doneToday(h.id) ? 'done' : ''}" style="--k:${C.cardColor(h)}" data-hab="${h.id}"><span>${h.emoji}</span><small>${esc(h.name)}</small>${doneToday(h.id) ? '<i>✓</i>' : ''}</button>`).join('')}</div>`;
     $$('[data-hab]', hb).forEach(b => b.onclick = () => C.quickLog(b.dataset.hab));
   }

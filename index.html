@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=32">
-  <script src="theme.js?v=32"></script>
+  <link rel="stylesheet" href="styles.css?v=33">
+  <script src="theme.js?v=33"></script>
 </head>
 <body>
   <header class="topbar">
@@ -45,8 +45,10 @@
         <button class="banner-close" id="reminder-banner-close" aria-label="Fechar">✕</button>
       </div>
       <div id="hoje"></div>
-      <div class="panel routine" id="routine" hidden></div>
-      <div class="panel v-panel" id="hoje-habitos" hidden></div>
+      <div class="panel v-panel hab-box" id="hab-box">
+        <div id="hoje-habitos" hidden></div>
+        <div class="panel routine" id="routine" hidden></div>
+      </div>
       <div id="hoje-extra"></div>
     </section>
 
@@ -157,7 +159,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Norte · v0.27</p>
+      <p class="muted center">Norte · v0.28</p>
     </section>
   </main>
 
@@ -462,6 +464,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=32"></script>
+  <script type="module" src="app.js?v=33"></script>
 </body>
 </html>
