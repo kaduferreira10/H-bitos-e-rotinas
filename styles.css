@@ -923,3 +923,18 @@ dialog.welcome { max-height: 96vh; }
 .task.main .task-t { font-weight: 700; }
 .main-hint { margin: 8px 0 0; }
 .toast { font-size: 15px; }
+
+/* ===== v0.29: janelas centralizadas, com respiro em volta ===== */
+dialog:not(.lock) {
+  margin: auto; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
+  border-radius: 26px; border: 1px solid var(--line, transparent);
+  box-shadow: 0 24px 64px rgba(0,0,0,.35), 0 2px 8px rgba(0,0,0,.12);
+}
+dialog:not(.lock)::before { display: none; }
+dialog[open]:not(.lock) { animation: pop-in .26s var(--ease, ease-out); }
+@keyframes pop-in { from { transform: translateY(12px) scale(.97); opacity: 0; } }
+dialog form, .detail { padding: 22px 20px 20px; }
+dialog.welcome { max-height: calc(100dvh - 32px); }
+.v-form .row > label { flex: 1 1 0; min-width: 0; }
+.v-form .w-date { width: auto; }
+.v-form input[type=date], .v-form select { min-width: 0; width: 100%; }

@@ -1,5 +1,5 @@
-import * as sync from './sync.js?v=33';
-import * as vida from './vida.js?v=33';
+import * as sync from './sync.js?v=34';
+import * as vida from './vida.js?v=34';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
