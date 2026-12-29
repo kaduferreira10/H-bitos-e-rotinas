@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=34">
-  <script src="theme.js?v=34"></script>
+  <link rel="stylesheet" href="styles.css?v=35">
+  <script src="theme.js?v=35"></script>
 </head>
 <body>
   <header class="topbar">
@@ -59,9 +59,10 @@
 
     <!-- HÁBITOS (hábitos, comportamentos a reduzir e desafios) -->
     <section id="view-cards" class="view">
-      <div class="summary money-only" id="today-summary"></div>
       <div class="filters" id="filters"></div>
+      <p class="sem-line" id="today-summary" hidden></p>
       <div id="cards" class="cards"></div>
+      <p class="empty" id="cards-none" hidden>Nada aqui ainda. Toque em ＋ para criar.</p>
       <div class="empty" id="cards-empty" hidden>
         <p><b>Que hábitos sustentam a pessoa que você quer ser?</b></p>
         <p class="muted">Escolha um para começar ou toque em ＋:</p>
@@ -159,7 +160,7 @@
         <h2>Zona de perigo</h2>
         <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
       </div>
-      <p class="muted center">Norte · v0.29</p>
+      <p class="muted center">Norte · v0.30</p>
     </section>
   </main>
 
@@ -464,6 +465,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=34"></script>
+  <script type="module" src="app.js?v=35"></script>
 </body>
 </html>

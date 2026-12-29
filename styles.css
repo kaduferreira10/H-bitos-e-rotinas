@@ -938,3 +938,28 @@ dialog.welcome { max-height: calc(100dvh - 32px); }
 .v-form .row > label { flex: 1 1 0; min-width: 0; }
 .v-form .w-date { width: auto; }
 .v-form input[type=date], .v-form select { min-width: 0; width: 100%; }
+
+/* ===== v0.30: Hábitos limpo + "Dias sem" ===== */
+#filters .seg { margin: 4px 0 14px; }
+.cards-sem .cards-sem .goals-head, .cards-sem #goals, .cards-sem #goals-empty, .cards-sem #achievements { display: none !important; }
+.sem-line { margin: -4px 4px 12px; font-size: 14px; color: var(--muted); }
+.sem-line b { color: var(--text); }
+.cards { gap: 10px; }
+.card.c-good, .card.c-sem { display: flex; align-items: center; gap: 14px; padding: 14px 14px 14px 16px; background: var(--surface); }
+.card.c-good .emoji, .card.c-sem .emoji { font-size: 26px; width: 46px; height: 46px; flex: none; display: grid; place-items: center; border-radius: 14px; background: color-mix(in srgb, var(--k) 14%, transparent); border: none; }
+.c-txt { flex: 1; min-width: 0; }
+.c-txt .name { font-size: 16px; font-weight: 700; }
+.c-txt .card-meta { margin-top: 3px; gap: 4px 10px; font-size: 13px; }
+.c-txt .card-meta .goal-chip { padding: 0; background: none; font-size: 13px; }
+.card.c-good .plus, .card.c-sem .plus { position: static; flex: none; width: 48px; height: 48px; font-size: 16px; margin: 0; grid-area: auto; }
+.card.c-good.feito .plus { background: var(--ok); }
+.c-days { flex: none; text-align: center; line-height: 1.05; min-width: 44px; }
+.c-days b { display: block; font-size: 24px; font-weight: 800; color: var(--ok); }
+.c-days small { font-size: 12px; color: var(--muted); }
+.card.c-sem .plus-soft { width: 38px; height: 38px; font-size: 18px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); box-shadow: none; }
+#filters { display: block; padding: 0; }
+#filters .seg button { flex: 1 1 0; font-size: 14px; }
+.c-txt .card-meta > span { background: none; padding: 0; border-radius: 0; font-size: 13px; }
+.c-txt .card-meta > span + span::before { content: '·'; margin-right: 8px; color: var(--muted); }
+.c-txt .card-meta { gap: 2px 8px; }
+#cards { margin-bottom: 22px; }

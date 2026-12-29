@@ -1,5 +1,5 @@
-import * as sync from './sync.js?v=34';
-import * as vida from './vida.js?v=34';
+import * as sync from './sync.js?v=35';
+import * as vida from './vida.js?v=35';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -223,72 +223,60 @@ function renderMoneyToggle() {
 }
 
 /* ================= Cards ================= */
-let filter = 'todos';
+// Duas partes: "Hábitos" (o que construir) e "Dias sem" (o que deixar). Simples, sem dinheiro na lista.
+let filter = 'bons';
+const dShort = ts => new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '');
 
 function renderCards() {
-  const today = startOfDay(), monthAgo = today - 29 * DAY;
+  const today = startOfDay();
+  const bad = badItems(), good = state.items.filter(i => !isBad(i));
+  if (!bad.length) filter = 'bons';
 
-  // resumo do dia
-  const ms = monthStart(), bad = badItems();
+  // abas: só aparecem se houver algo em "Dias sem"
+  $('#filters').innerHTML = bad.length ? `<div class="seg" role="tablist">${[['bons', 'Hábitos'], ['sem', 'Dias sem']].map(([k, l]) =>
+    `<button type="button" role="tab" data-f="${k}" aria-selected="${filter === k}">${l}</button>`).join('')}</div>` : '';
+  $$('#filters [data-f]').forEach(c => c.onclick = () => { filter = c.dataset.f; renderCards(); renderChallenges(); renderGoals(); });
+  document.body.classList.toggle('cards-sem', filter === 'sem');
+
+  // dinheiro: uma linha discreta, só em "Dias sem" e só se a opção estiver ligada
+  const ms = monthStart();
   const spentMonth = bad.reduce((s, i) => s + itemSpend(i.id, ms).cost, 0);
-  const yearFcast = bad.reduce((s, i) => s + weeklyCost(i), 0) * 52;
-  const timeItems = bad.filter(i => impactOf(i) === 'tempo');
-  const timeMonth = timeItems.reduce((s, i) => s + itemSpend(i.id, ms).minutes, 0);
-  const badIds = new Set(bad.map(i => i.id));
-  const lastBad = state.logs.reduce((m, l) => (badIds.has(l.itemId) && l.ts > m ? l.ts : m), 0);
-  const clean = lastBad ? Math.round((today - startOfDay(lastBad)) / DAY) : 0;
-  const third = timeMonth > 0
-    ? `<b>${hoursText(timeMonth)}</b><small>de tempo no mês</small>`
-    : lastBad
-    ? `<b>${clean === 0 ? 'hoje' : `${clean} ${clean === 1 ? 'dia' : 'dias'}`}</b><small>${clean === 0 ? 'último deslize' : 'sem deslize'}</small>`
-    : `<b>${num(bad.reduce((s, i) => s + itemSpend(i.id, ms).count, 0))}</b><small>deslizes no mês</small>`;
-  $('#today-summary').innerHTML = `
-    <div class="stat"><b>${money(spentMonth)}</b><small>gasto no mês</small></div>
-    <div class="stat"><b>${money(yearFcast)}</b><small>previsão no ano</small></div>
-    <div class="stat">${third}</div>`;
+  const sumBox = $('#today-summary');
+  sumBox.hidden = filter !== 'sem' || !moneyOn() || !(spentMonth > 0);
+  sumBox.innerHTML = sumBox.hidden ? '' : `💸 <b>${money(spentMonth)}</b> no mês · <b>${money(bad.reduce((s, i) => s + weeklyCost(i), 0) * 52)}</b> previstos no ano`;
 
-  // filtros
-  const opts = [['todos', 'Todos'], ...Object.entries(KINDS).map(([k, v]) => [k, v.plural])];
-  $('#filters').innerHTML = opts.map(([k, l]) =>
-    `<button class="chip ${filter === k ? 'active' : ''}" data-f="${k}">${l}</button>`).join('');
-  $$('#filters .chip').forEach(c => c.onclick = () => { filter = c.dataset.f; renderCards(); });
-
-  const order = Object.keys(KINDS);
-  const list = state.items
-    .filter(i => (filter === 'todos' && i.kind !== 'rotina') || i.kind === filter)
-    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.level - a.level);
+  const list = filter === 'sem'
+    ? bad.sort((a, b) => streak(a) - streak(b))
+    : good.sort((a, b) => (a.kind === 'rotina') - (b.kind === 'rotina') || b.level - a.level);
 
   $('#cards-empty').hidden = state.items.length > 0;
   if (!state.items.length) $('#presets-empty').innerHTML = presetHtml();
+  $('#cards-none').hidden = !state.items.length || list.length > 0;
   $('#cards').innerHTML = list.map(it => {
-    const t = sumSince(it.id, today), m = sumSince(it.id, monthAgo), s = streak(it), bad = isBad(it);
-    const hasLogs = state.logs.some(l => l.itemId === it.id);
-    const streakTxt = bad
-      ? (hasLogs ? `<span class="${s > 0 ? 'good' : ''}">🧘 ${s} dia${s === 1 ? '' : 's'} sem</span>` : '')
-      : `<span class="${s > 0 ? 'good' : ''}">🔥 ${s} dia${s === 1 ? '' : 's'} seguidos</span>`;
-    const imp = impactOf(it), mo = itemSpend(it.id, monthStart()), rate = bad ? weeklyRate(it) : null;
-    const metaMain = bad
-      ? (imp === 'dinheiro' ? `<span>💸 no mês: <b>${money(mo.cost)}</b></span>`
-        : imp === 'tempo' ? `<span>⏱️ no mês: <b>${hoursText(mo.minutes)}</b></span>`
-        : `<span>${IMPACTS[imp].icon} no mês: <b>${vezes(mo.count)}</b></span>`)
-      : `<span>Hoje: <b>${num(t.qty)}</b> ${esc(it.unit)}</span>`;
+    const s = streak(it), t = sumSince(it.id, today);
+    const extra = [chChip(it), ...state.goals.filter(g => g.itemId === it.id && !g.claimedAt).map(g => `<span class="goal-chip">🎯 ${Math.floor(goalProgress(g).pct)}%</span>`)].join('');
+    if (filter === 'sem') {
+      const logs = logsOf(it.id), last = logs.length ? Math.max(...logs.map(l => l.ts)) : 0;
+      return `
+    <article class="card c-sem" style="--k: ${cardColor(it)}" data-id="${it.id}">
+      <span class="emoji">${esc(it.emoji || '•')}</span>
+      <div class="c-txt">
+        <div class="name">${esc(it.name)}</div>
+        <div class="card-meta"><span>${last ? `último: ${dShort(last)}` : 'nenhum registro'}</span>${extra}</div>
+      </div>
+      <div class="c-days"><b>${s}</b><small>${s === 1 ? 'dia' : 'dias'}</small></div>
+      <button class="plus plus-soft" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">＋</button>
+    </article>`;
+    }
+    const doneToday = t.count > 0;
     return `
-    <article class="card" style="--k: ${cardColor(it)}" data-id="${it.id}">
-      <div class="card-head">
-        <span class="emoji">${esc(it.emoji || '•')}</span>
-        <div style="min-width:0">
-          <div class="name">${esc(it.name)}</div>
-          <span class="badge">${KINDS[it.kind].label}</span><span class="dots">${'●'.repeat(it.level)}${'○'.repeat(5 - it.level)}</span>
-        </div>
+    <article class="card c-good ${doneToday ? 'feito' : ''}" style="--k: ${cardColor(it)}" data-id="${it.id}">
+      <span class="emoji">${esc(it.emoji || '•')}</span>
+      <div class="c-txt">
+        <div class="name">${esc(it.name)}</div>
+        <div class="card-meta">${s > 0 ? `<span class="good">🔥 ${s} ${s === 1 ? 'dia' : 'dias'}</span>` : '<span>começar hoje</span>'}${doneToday && t.qty > 1 ? `<span>hoje: ${num(t.qty)} ${esc(it.unit)}</span>` : ''}${extra}</div>
       </div>
-      <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">${{ dinheiro: '+R$', tempo: '+⏱' }[impactOf(it)] || '+1'}</button>
-      <div class="card-meta">
-        ${metaMain}
-        ${streakTxt}
-        ${chChip(it)}
-        ${state.goals.filter(g => g.itemId === it.id && !g.claimedAt).map(g => `<span class="goal-chip">🎯 ${esc(g.rewardEmoji || '🎁')} ${Math.floor(goalProgress(g).pct)}%</span>`).join('')}
-      </div>
-      ${it.why ? `<p class="why">“${esc(it.why)}”</p>` : ''}
+      <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">${doneToday ? '✓' : '+1'}</button>
     </article>`;
   }).join('');
 
@@ -1666,14 +1654,15 @@ function chResult(c) {
 
 function renderChallenges() {
   const box = $('#challenges'); if (!box) return;
-  const cur = state.challenges.filter(c => !c.endedAt && item(c.itemId)).sort((a, b) => b.startedAt - a.startedAt);
-  const old = state.challenges.filter(c => c.endedAt && item(c.itemId)).sort((a, b) => b.endedAt - a.endedAt);
+  const seg = c => currentView !== 'cards' || isBad(item(c.itemId)) === (filter === 'sem');
+  const cur = state.challenges.filter(c => !c.endedAt && item(c.itemId) && seg(c)).sort((a, b) => b.startedAt - a.startedAt);
+  const old = state.challenges.filter(c => c.endedAt && item(c.itemId) && seg(c)).sort((a, b) => b.endedAt - a.endedAt);
   const won = old.filter(c => chStatus(c).status === 'concluido').length;
   box.innerHTML = `
     <div class="ch-section-head"><h2>🏁 Desafios</h2><button type="button" class="btn" data-ch-act="new">＋ Novo desafio</button></div>
     ${cur.length ? `<div class="list">${cur.map(chHtml).join('')}</div>`
       : `<p class="muted ch-empty">Um desafio é um compromisso curto com você mesmo. Comece por um destes ou crie o seu:</p>
-        <div class="presets left">${CH_TPL.map((t, i) => `<button type="button" class="preset" data-chtpl="${i}">${t.emoji} ${t.days} dias ${t.kind === 'habito' ? 'de' : 'sem'} ${t.label}</button>`).join('')}</div>`}
+        <div class="presets left">${CH_TPL.map((t, i) => (t.kind === 'habito') === (filter !== 'sem') ? `<button type="button" class="preset" data-chtpl="${i}">${t.emoji} ${t.days} dias ${t.kind === 'habito' ? 'de' : 'sem'} ${t.label}</button>` : '').join('')}</div>`}
     ${old.length ? `<details class="ch-old"><summary>Desafios anteriores (${old.length}${won ? ` · ${won} concluído${won === 1 ? '' : 's'}` : ''})</summary>
       ${old.map(c => `<div class="log-row"><span>${esc(chTitle(c))}<br><small class="muted">${shortDate(c.startedAt)} → ${shortDate(c.endedAt)} · ${chResult(c)}</small></span></div>`).join('')}
     </details>` : ''}`;
