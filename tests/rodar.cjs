@@ -597,6 +597,171 @@ test('VIRADA: estratégias e bebidas sobem para a nuvem depois do SQL', async ()
   noErrors(b); await b.ctx.close();
 });
 
+test('VIRADA: modo bar conta doses num registro só e fecha no combinado', async () => {
+  const p = await open({ local: baseState(), extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-bar]');
+  await top(p).locator('[data-step="1"]').click(); // limite 3
+  await top(p).locator('input[name=preco]').fill('12');
+  await top(p).locator('button[type=submit]').click();
+  const sh = top(p);
+  await sh.locator('[data-d="1"]').click();
+  await sh.locator('[data-s="1"]').click();
+  await sh.locator('[data-d="1"]').click();
+  assert.match(await sh.textContent(), /2\s*\/ 3/);
+  let st = await local(p);
+  const b = st.virBar[0];
+  assert.deepEqual([b.doses, b.semAlcool, b.limite, b.fim, b.local], [2, 1, 3, null, 'bar']);
+  const logs = st.logs.filter(l => l.itemId === 'b');
+  assert.equal(logs.length, 2, 'a saída inteira vira UM registro (mais o antigo)');
+  const log = logs.find(l => l.id === b.registroId);
+  assert.equal(log.cost, 24, 'gasto = doses × preço');
+  assert.equal(st.virEpisodios.find(e => e.registroId === log.id).doses, 2);
+  // vale como "dias sem" zerado, como qualquer consumo
+  await sh.locator('[data-x]').first().click();
+  await view(p, 'hoje');
+  assert.match(await p.textContent('#virada-hoje'), /Modo bar ligado · 2 de 3 doses/);
+  assert.match(await p.textContent('#virada-hoje'), /0 dias sem/);
+  await p.click('#virada-hoje [data-vr-bar]');
+  await top(p).locator('[data-d="-1"]').click();
+  await top(p).locator('[data-fim]').click();
+  await top(p).locator('input[name=nota]').fill('foi tranquilo');
+  await top(p).locator('button[type=submit]').click();
+  st = await local(p);
+  assert.deepEqual([st.virBar[0].resultado, st.virBar[0].doses, st.virBar[0].nota, !!st.virBar[0].fim], ['dentro', 1, 'foi tranquilo', true]);
+  assert.equal(st.logs.find(l => l.id === b.registroId).cost, 12);
+  assert.equal(await p.locator('#virada-hoje [data-vr-bar]').count(), 0, 'encerrada, sai do Hoje');
+  await p.click('#virada-hoje [data-vr-open]');
+  assert.match(await p.textContent('#virada .vr-list'), /Modo bar · 1 de 3 doses.*No combinado/s);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: modo bar acima do limite; zerar doses apaga o registro; excluir saída com desfazer', async () => {
+  const p = await open({ local: baseState(), extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-bar]');
+  await top(p).locator('[data-step="-1"]').click(); await top(p).locator('[data-step="-1"]').click(); // limite 0
+  await top(p).locator('button[type=submit]').click();
+  assert.match(await top(p).locator('.vr-dica').textContent(), /sem álcool/);
+  await top(p).locator('[data-d="1"]').click();
+  let st = await local(p);
+  assert.equal(st.logs.length, 3);
+  await top(p).locator('[data-d="-1"]').click();
+  st = await local(p);
+  assert.deepEqual([st.logs.length, st.virEpisodios.length, st.virBar[0].registroId], [2, 0, null], 'voltar a 0 dose tira o registro');
+  await top(p).locator('[data-d="1"]').click(); await top(p).locator('[data-d="1"]').click();
+  assert.match(await top(p).locator('.vr-dica').textContent(), /próxima escolha/);
+  await top(p).locator('[data-fim]').click();
+  await top(p).locator('button[type=submit]').click();
+  st = await local(p);
+  assert.equal(st.virBar[0].resultado, 'passou');
+  const sid = st.virBar[0].id, reg = st.virBar[0].registroId;
+  await p.click(`#virada [data-vr-s="${sid}"]`);
+  await top(p).locator('[data-del]').click();
+  st = await local(p);
+  assert.deepEqual([st.virBar.length, st.logs.some(l => l.id === reg), st.virEpisodios.length], [0, false, 0]);
+  await p.click('#toast .t-undo');
+  st = await local(p);
+  assert.deepEqual([st.virBar.length, st.logs.some(l => l.id === reg), st.virEpisodios.length, st.virBar[0].registroId], [1, true, 1, reg]);
+  // apagar o registro pelo card solta a ligação da saída, sem apagar a saída
+  await view(p, 'cards'); await p.click('#filters [data-f=sem]');
+  await p.click('#cards .card[data-id=b] .name');
+  await p.click('#detail-body [data-tab=registros]');
+  await p.click(`[data-del-log="${reg}"]`);
+  st = await local(p);
+  assert.deepEqual([st.virBar.length, st.virBar[0].registroId], [1, null]);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: rotina pós-trabalho aparece no Hoje no horário, marca passos e cria lembrete', async () => {
+  const p = await open({ local: baseState(), cloud: emptyDb(), extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  assert.match(await p.textContent('#virada'), /Montar minha rotina/);
+  await p.click('#virada [data-vr-rot]');
+  const sh = top(p);
+  await sh.locator('input[name=inicio]').fill('00:00');
+  for (let i = 0; i < 7; i++) if (!(await sh.locator(`.day[data-day="${i}"]`).getAttribute('class')).includes('on')) await sh.locator(`.day[data-day="${i}"]`).click();
+  await sh.locator('[data-p="🍽️ Comer algo"]').click(); // tira um dos 4 padrão
+  await sh.locator('input[name=novo]').fill('🐶 Passear com o cachorro');
+  await sh.locator('[data-add]').click();
+  assert.equal(await sh.locator('input[name=lembrar]').isChecked(), true);
+  await sh.locator('button[type=submit]').click();
+  let st = await local(p);
+  const r = st.virRotinas[0];
+  assert.deepEqual(r.passos, ['🚿 Banho', '🚶 Caminhar ou treinar', '🥤 Bebida sem álcool', '🐶 Passear com o cachorro']);
+  assert.deepEqual([r.inicio, r.dias.length], ['00:00', 7]);
+  const lem = st.reminders.find(x => x.id === r.lembreteId);
+  assert.ok(lem && lem.id.startsWith('v:pos:') && lem.hora === '00:00' && lem.ativo, 'lembrete comum, enviado pelo mesmo robô');
+  await view(p, 'hoje');
+  assert.match(await p.textContent('#virada-hoje'), /Pós-trabalho\s*0\/4/);
+  for (const ps of r.passos.slice(0, 3)) await p.click(`#virada-hoje [data-passo="${ps}"]`);
+  await p.click(`#virada-hoje [data-passo="🚿 Banho"]`); // desmarca
+  await p.click(`#virada-hoje [data-passo="🚿 Banho"]`);
+  await p.click(`#virada-hoje [data-passo="🐶 Passear com o cachorro"]`);
+  assert.match(await p.textContent('#toast'), /completa/);
+  assert.match(await p.textContent('#virada-hoje'), /Pós-trabalho completo/);
+  st = await local(p);
+  assert.equal(st.virRotinaDias.length, 1);
+  assert.equal(st.virRotinaDias[0].feitos.length, 4);
+  // sobe para a nuvem junto com o lembrete (lembretes já existiam)
+  await waitFor(p, () => (JSON.parse(localStorage.getItem('MOCKDB')).hab_lembretes || []).some(x => x.id.startsWith('v:pos:')));
+  // excluir a rotina tira o lembrete e o que foi marcado
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-rot]');
+  await top(p).locator('[data-del]').click();
+  st = await local(p);
+  assert.deepEqual([st.virRotinas.length, st.virRotinaDias.length, st.reminders.length], [0, 0, 0]);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: rotina fora do horário não aparece no Hoje; desligar o lembrete o remove', async () => {
+  const p = await open({ local: baseState(), cloud: emptyDb(), extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-rot]');
+  await top(p).locator('input[name=inicio]').fill('23:59');
+  await top(p).locator('button[type=submit]').click();
+  await view(p, 'hoje');
+  assert.equal(await p.locator('#virada-hoje [data-passo]').count(), 0);
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-rot]');
+  await top(p).locator('input[name=lembrar]').uncheck();
+  await top(p).locator('button[type=submit]').click();
+  const st = await local(p);
+  assert.deepEqual([st.virRotinas.length, st.virRotinas[0].lembreteId, st.reminders.length], [1, null, 0]);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: saídas e rotina sobem para a nuvem depois do SQL e chegam no aparelho novo', async () => {
+  const db = emptyDb();
+  for (const t of ['gatilhos', 'vontades', 'episodios', 'estrategias', 'bebidas', 'bar_sessoes', 'rotinas', 'rotina_dias']) db['hab_vir_' + t] = [];
+  const a = await open({ local: baseState(), cloud: db, extra: VIR_ON });
+  await waitFor(a, () => JSON.parse(localStorage.getItem('MOCKDB')).hab_registros.length === 2);
+  await a.click('#virada-hoje [data-vr-open]');
+  await a.click('#virada [data-vr-bar]');
+  await top(a).locator('button[type=submit]').click();
+  await top(a).locator('[data-d="1"]').click();
+  await top(a).locator('[data-x]').first().click();
+  await a.click('#virada [data-vr-rot]');
+  await top(a).locator('input[name=inicio]').fill('00:00');
+  for (let i = 0; i < 7; i++) if (!(await top(a).locator(`.day[data-day="${i}"]`).getAttribute('class')).includes('on')) await top(a).locator(`.day[data-day="${i}"]`).click();
+  await top(a).locator('button[type=submit]').click();
+  await a.click('#virada [data-passo="🚿 Banho"]');
+  await waitFor(a, () => { const d = JSON.parse(localStorage.getItem('MOCKDB')); return d.hab_vir_bar_sessoes.length === 1 && d.hab_vir_rotina_dias.length === 1 && d.hab_vir_episodios.length === 1; });
+  const c = await cloudDb(a);
+  const s0 = c.hab_vir_bar_sessoes[0];
+  assert.ok(c.hab_registros.some(r => r.id === s0.registro_id), 'saída aponta para o registro na nuvem');
+  assert.deepEqual([+s0.doses, +s0.limite_doses, s0.fim], [1, 2, null]);
+  assert.equal(c.hab_vir_rotinas[0].inicio, '00:00');
+  assert.deepEqual(c.hab_vir_rotina_dias[0].feitos, ['🚿 Banho']);
+  noErrors(a); await a.ctx.close();
+  const b = await open({ cloud: c, extra: VIR_ON });
+  await waitFor(b, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').virRotinaDias || []).length === 1);
+  await b.reload();
+  assert.match(await b.textContent('#virada-hoje'), /Modo bar ligado · 1 de 2 doses/);
+  assert.match(await b.textContent('#virada-hoje'), /Pós-trabalho\s*1\/4/);
+  noErrors(b); await b.ctx.close();
+});
+
 test('PWA: abre sem internet depois da primeira visita', async () => {
   const p = await open({ local: baseState(), sw: true });
   await p.evaluate(() => navigator.serviceWorker.ready);

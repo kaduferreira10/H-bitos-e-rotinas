@@ -1,6 +1,6 @@
-import * as sync from './sync.js?v=38';
-import * as vida from './vida.js?v=38';
-import * as virada from './virada.js?v=38';
+import * as sync from './sync.js?v=39';
+import * as vida from './vida.js?v=39';
+import * as virada from './virada.js?v=39';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -19,7 +19,7 @@ const AUTO_PREFIX = 'habitos-rotinas:auto-';          // cópias automáticas di
 const SNAP_KEY = 'habitos-rotinas:snapshot';
 // ident, objetivos, etapas, tarefas e revisoes: identidade, metas, tarefas e revisões (vida.js)
 // vir*: módulo VIRADA (virada.js)
-const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios', 'virEstrategias', 'virBebidas'];
+const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios', 'virEstrategias', 'virBebidas', 'virBar', 'virRotinas', 'virRotinaDias'];
 const emptyState = () => Object.fromEntries(STATE_KEYS.map(k => [k, []]));
 const normState = d => Object.fromEntries(STATE_KEYS.map(k => [k, Array.isArray(d?.[k]) ? d[k] : []]));
 let loadProblem = false;
@@ -2461,6 +2461,7 @@ async function maybeWelcome() {
 virada.init({
   st: () => state, save, render, toast, uid, go, view: () => currentView, streak, isBad, impactOf, cardColor, parseNote, buildNote, TRIGGERS, MOODS,
   newBebida: () => openItem(null, PRESETS.find(p => p.name === 'Bebida alcoólica')),
+  brl, pushState, enablePush, daysText, WEEKDAYS, WEEKDAY_NAMES, logado: () => !!(sync.enabled && sync.user),
 });
 vida.init({
   st: () => state, save, render, toast, uid, go, celebrate, quickLog, streak, cardColor, setCheckin, todayCheckin, MOODS,

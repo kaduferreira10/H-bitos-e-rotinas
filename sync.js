@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=38';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=39';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -131,6 +131,29 @@ TABLES.virBebidas = {
   toRow: b => ({ id: b.id, nome: b.nome, emoji: b.emoji || null, tipo: b.tipo, ml: b.ml ?? null, teor: b.teor ?? null, preco: b.preco ?? null, favorita: !!b.favorita, alternativa_de: b.alternativaDe || null, criado_em: iso(b.createdAt) }),
   fromRow: r => ({ id: r.id, nome: r.nome, emoji: r.emoji || null, tipo: r.tipo, ml: r.ml == null ? null : +r.ml, teor: r.teor == null ? null : +r.teor, preco: r.preco == null ? null : +r.preco, favorita: !!r.favorita, alternativaDe: r.alternativa_de || null, createdAt: ms(r.criado_em) }),
 };
+TABLES.virBar = {
+  name: 'hab_vir_bar_sessoes',
+  optional: true,
+  parent: { key: 'items', field: 'itemId' },
+  nullParent: { key: 'logs', field: 'registroId', col: 'registro_id' },
+  toRow: b => ({ id: b.id, card_id: b.itemId, inicio: iso(b.inicio), fim: iso(b.fim), local: b.local || null, limite_doses: b.limite ?? 0, doses: b.doses || 0,
+    sem_alcool: b.semAlcool || 0, bebida: b.bebida || null, preco_dose: b.precoDose ?? null, registro_id: b.registroId || null, resultado: b.resultado || null, nota: b.nota || null }),
+  fromRow: r => ({ id: r.id, itemId: r.card_id, inicio: ms(r.inicio), fim: ms(r.fim), local: r.local || null, limite: +r.limite_doses, doses: +r.doses || 0,
+    semAlcool: r.sem_alcool || 0, bebida: r.bebida || null, precoDose: r.preco_dose == null ? null : +r.preco_dose, registroId: r.registro_id || null, resultado: r.resultado || null, nota: r.nota || null }),
+};
+TABLES.virRotinas = {
+  name: 'hab_vir_rotinas',
+  optional: true,
+  toRow: r => ({ id: r.id, nome: r.nome || 'Pós-trabalho', inicio: r.inicio, dias: r.dias || [], passos: r.passos || [], ativo: r.ativo !== false, lembrete_id: r.lembreteId || null, criado_em: iso(r.createdAt) }),
+  fromRow: r => ({ id: r.id, nome: r.nome, inicio: String(r.inicio).slice(0, 5), dias: r.dias || [], passos: r.passos || [], ativo: r.ativo !== false, lembreteId: r.lembrete_id || null, createdAt: ms(r.criado_em) }),
+};
+TABLES.virRotinaDias = {
+  name: 'hab_vir_rotina_dias',
+  optional: true,
+  parent: { key: 'virRotinas', field: 'rotinaId' },
+  toRow: d => ({ id: d.id, rotina_id: d.rotinaId, dia: d.dia, feitos: d.feitos || [] }),
+  fromRow: r => ({ id: r.id, rotinaId: r.rotina_id, dia: day(r.dia), feitos: r.feitos || [] }),
+};
 function iso(t) { return t == null ? null : new Date(t).toISOString(); }
 function ms(t) { return t == null ? null : Date.parse(t); }
 function day(d) { return d == null ? null : String(d).slice(0, 10); }
@@ -149,8 +172,8 @@ const readPending = () => {
 const stripMissing = r => { const o = { ...r }; for (const c of missingCols) delete o[c]; return o; };
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['objetivos', 'etapas', 'items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios', 'virEstrategias', 'virBebidas'];
-const DELETE_ORDER = ['virBebidas', 'virEstrategias', 'virEpisodios', 'virVontades', 'virGatilhos', 'moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'etapas', 'items', 'objetivos'];
+const UPSERT_ORDER = ['objetivos', 'etapas', 'items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios', 'virEstrategias', 'virBebidas', 'virBar', 'virRotinas', 'virRotinaDias'];
+const DELETE_ORDER = ['virRotinaDias', 'virRotinas', 'virBar', 'virBebidas', 'virEstrategias', 'virEpisodios', 'virVontades', 'virGatilhos', 'moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'etapas', 'items', 'objetivos'];
 
 /** Termina quando a primeira leitura da nuvem acaba (para não mostrar as boas-vindas antes dos dados chegarem). */
 export let firstPull = Promise.resolve();
@@ -199,7 +222,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=38');
+    const { createClient } = await import('./vendor/neon.js?v=39');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;

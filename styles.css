@@ -1057,3 +1057,34 @@ body.cards-sem #virada-sem:not([hidden]) { display: block; }
 .vr-sheet h3 { margin: 6px 0 0; font-size: 15px; }
 .vr-sem-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .vr-alt[hidden] { display: none; }
+/* v0.34: VIRADA, situações de risco */
+.vr-acts2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.vr-acts2 .btn { padding: 12px 8px; font-size: 15px; }
+.vr-bar-ativo { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--primary) 50%, transparent); }
+.vr-bar-ativo.over { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+.vr-bar-ativo b { display: block; }
+.vr-bar-ativo small { display: block; color: var(--muted); font-size: 13px; margin: 2px 0 6px; }
+.vr-bar-ativo > i { font-style: normal; color: var(--muted); font-size: 20px; }
+.vr-meter { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--ok) var(--w), color-mix(in srgb, var(--text) 10%, transparent) var(--w)); }
+.vr-meter.over, .over .vr-meter { background: linear-gradient(90deg, var(--warn) var(--w), color-mix(in srgb, var(--text) 10%, transparent) var(--w)); }
+.vr-cont { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vr-cont > div { background: var(--surface-2); border-radius: 16px; padding: 12px; display: grid; gap: 6px; text-align: center; }
+.vr-cont b { font-size: 40px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.vr-cont b small { font-size: 18px; color: var(--muted); font-weight: 600; }
+.vr-cont.over > div:first-child b { color: var(--warn); }
+.vr-cbtns { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
+.vr-cbtns .btn { padding: 11px 8px; }
+.vr-cbtns .btn[disabled] { opacity: .4; }
+.vr-dicas { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; font-size: 14px; }
+.btn.danger-soft { color: var(--vicio); }
+.vr-rot .v-sec-h small { font-size: 14px; }
+.vr-rot-ok { display: flex; align-items: center; gap: 8px; }
+.vr-rot-ok small { margin-left: auto; }
+.vr-passos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.vr-passo { padding: 9px 12px; border-radius: 999px; border: 1px solid var(--line, var(--surface-2)); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.vr-passo.on { background: color-mix(in srgb, var(--ok) 18%, var(--surface)); border-color: var(--ok); }
+.vr-passo.on::after { content: ' ✓'; color: var(--ok); font-weight: 700; }
+.vr-check { display: flex; align-items: center; gap: 8px; }
+.vr-check input { width: 20px; height: 20px; accent-color: var(--primary); }
+#virada-hoje > .panel + .panel { margin-top: 12px; }

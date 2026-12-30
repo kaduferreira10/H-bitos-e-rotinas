@@ -18,10 +18,15 @@
  *                 (a vontade guarda em "estrategia" o id da que foi usada; a taxa de sucesso sai daí)
  * - virBebidas    só as bebidas personalizadas e as favoritas { id, nome, emoji, tipo, ml, teor, preco, favorita, alternativaDe, createdAt };
  *                 o catálogo base fica no código (BEB_BASE) e uma linha com o mesmo id o sobrepõe.
+ * - virBar        sessões do modo bar { id, itemId, inicio, fim, local, limite, doses, semAlcool, bebida, precoDose,
+ *                 registroId, resultado: null|'dentro'|'passou', nota }; as doses viram UM registro + episódio no card.
+ * - virRotinas    rotina pós-trabalho { id, nome, inicio 'HH:MM', dias[], passos[], ativo, lembreteId, createdAt };
+ *                 o lembrete é um item comum de reminders (id "v:pos:…"), enviado pelo mesmo robô.
+ * - virRotinaDias o que foi feito em cada dia { id: "<rotina>:<dia>", rotinaId, dia 'AAAA-MM-DD', feitos[] }
  * O registro continua sendo a fonte dos "dias sem", gastos, desafios e metas. Registros antigos
  * (sem episódio) aparecem no histórico e podem ganhar detalhes; seus gatilhos vêm da nota.
  */
-import { ui } from './vida.js?v=38';
+import { ui } from './vida.js?v=39';
 const { $, $$, esc, sheet, closeBtn, bindClose, chipSel, bindChips, chipVal } = ui;
 
 const KEY = 'habitos-rotinas:virada';            // '1' ligado (preferência deste aparelho)
@@ -160,6 +165,60 @@ const favoritas = () => bebidas().filter(b => b.tipo === 'sem_alcool' && b.favor
 const dosesDe = b => (b.ml && b.teor ? b.ml * b.teor / 100 * 0.789 / 14 : null);
 const brl = n => (+n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
+/* ================= Modo bar ================= */
+const barAtivo = () => S().virBar.find(b => !b.fim) || null;
+const DICAS_BAR = ['🍽️ Coma antes de sair ou logo que chegar.', '🥤 Comece com uma sem álcool.', '🔁 Intercale: uma com álcool, uma sem.',
+  '🗣️ Conte o seu limite para alguém da mesa.', '🚪 Combine antes a hora de ir embora.'];
+function dicaBar(b) {
+  if (b.limite === 0) return b.doses ? 'Tudo bem. O que importa agora é a próxima escolha: trocar por uma sem álcool ou ir para casa.' : '🥤 Hoje é sem álcool. Peça uma das suas favoritas.';
+  if (b.doses > b.limite) return 'Passou do combinado. Tudo bem: a próxima escolha ainda é sua. Que tal parar aqui ou trocar por uma sem álcool?';
+  if (b.doses === b.limite) return '🎯 Você chegou ao seu limite. Daqui para frente, sem álcool, ou hora de ir para casa.';
+  if (b.doses > b.semAlcool) return '🔁 Que tal uma sem álcool agora, antes da próxima?';
+  return '🍽️ Beber devagar e comendo ajuda a ficar no combinado.';
+}
+
+/* ================= Rotina pós-trabalho ================= */
+const PASSOS = ['🚿 Banho', '🍽️ Comer algo', '🚶 Caminhar ou treinar', '🥤 Bebida sem álcool', '🧘 Respirar 2 minutos', '📞 Falar com alguém', '🎧 Música ou descanso', '📺 Série, livro ou jogo'];
+const rotina = () => S().virRotinas[0] || null;
+const hhmm = (t = Date.now()) => hm(t);
+const ymdL = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const rotinaDia = (r, dia = ymdL()) => S().virRotinaDias.find(x => x.rotinaId === r.id && x.dia === dia);
+/** Hoje é dia da rotina e já passou do horário? */
+const rotinaAgora = r => r && r.ativo && r.passos.length && r.dias.includes(new Date().getDay()) && hhmm() >= r.inicio;
+function rotinaFeitos(r, dia) { const x = rotinaDia(r, dia); return x ? x.feitos.filter(p => r.passos.includes(p)) : []; }
+/** Dias completos nas últimas 2 semanas, entre os dias marcados da rotina. */
+function rotinaQuinzena(r) {
+  let feitos = 0, total = 0;
+  for (let i = 0; i < 14; i++) {
+    const t = Date.now() - i * DAY, d = new Date(t).getDay();
+    if (!r.dias.includes(d) || (i === 0 && hhmm() < r.inicio)) continue;
+    if (r.createdAt && dayStart(t) < dayStart(r.createdAt)) break; // só conta a partir de quando a rotina existe
+    total++; if (rotinaFeitos(r, ymdL(t)).length >= r.passos.length) feitos++;
+  }
+  return { feitos, total };
+}
+function marcarPasso(r, passo) {
+  const dia = ymdL(), id = `${r.id}:${dia}`, st = S();
+  let x = st.virRotinaDias.find(d => d.id === id);
+  if (!x) { x = { id, rotinaId: r.id, dia, feitos: [] }; st.virRotinaDias.push(x); }
+  x.feitos = x.feitos.includes(passo) ? x.feitos.filter(p => p !== passo) : [...x.feitos, passo];
+  C.save(); C.render();
+  if (r.passos.every(p => x.feitos.includes(p)) && x.feitos.includes(passo)) C.toast('🌅 Rotina pós-trabalho completa. Bem atravessado.');
+}
+const LEMB_TXT = '🌅 Fim do expediente: hora da sua rotina pós-trabalho. Toque para abrir.';
+/** Mantém o lembrete (item comum de reminders) igual à rotina. */
+function syncLembrete(r, querer) {
+  const st = S(), cur = r.lembreteId && st.reminders.find(x => x.id === r.lembreteId);
+  if (!querer) { if (cur) st.reminders = st.reminders.filter(x => x !== cur); r.lembreteId = null; return; }
+  if (cur) Object.assign(cur, { hora: r.inicio, dias: [...r.dias], texto: LEMB_TXT, ativo: r.ativo });
+  else {
+    const id = `v:pos:${C.uid()}`;
+    st.reminders.push({ id, hora: r.inicio, dias: [...r.dias], texto: LEMB_TXT, ativo: r.ativo, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo' });
+    r.lembreteId = id;
+  }
+}
+const temLembrete = r => !!(r?.lembreteId && S().reminders.some(x => x.id === r.lembreteId));
+
 /* ================= Card acompanhado ================= */
 export function card() {
   const items = S().items, saved = localStorage.getItem(CARD_KEY);
@@ -176,13 +235,16 @@ export function onLogsRemoved(ids) {
   const set = new Set(ids), st = S();
   const eps = st.virEpisodios.filter(e => set.has(e.registroId));
   const links = st.virVontades.filter(v => set.has(v.registroId)).map(v => [v.id, v.registroId]);
-  if (!eps.length && !links.length) return () => {};
+  const bars = st.virBar.filter(b => set.has(b.registroId)).map(b => [b.id, b.registroId]);
+  if (!eps.length && !links.length && !bars.length) return () => {};
   st.virEpisodios = st.virEpisodios.filter(e => !set.has(e.registroId));
   st.virVontades.forEach(v => { if (set.has(v.registroId)) v.registroId = null; });
+  st.virBar.forEach(b => { if (set.has(b.registroId)) b.registroId = null; });
   return () => {
     const s = S();
     s.virEpisodios.push(...eps.filter(e => !s.virEpisodios.some(x => x.id === e.id)));
     for (const [id, reg] of links) { const v = s.virVontades.find(x => x.id === id); if (v && !v.registroId) v.registroId = reg; }
+    for (const [id, reg] of bars) { const b = s.virBar.find(x => x.id === id); if (b && !b.registroId) b.registroId = reg; }
   };
 }
 /** O app apagou um card: saem as vontades e os episódios dele (a nuvem faz o mesmo). */
@@ -191,6 +253,7 @@ export function onItemRemoved(itemId) {
   const st = S();
   st.virVontades = st.virVontades.filter(v => v.itemId !== itemId);
   st.virEpisodios = st.virEpisodios.filter(e => e.itemId !== itemId);
+  st.virBar = st.virBar.filter(b => b.itemId !== itemId);
   if (localStorage.getItem(CARD_KEY) === itemId) localStorage.removeItem(CARD_KEY);
 }
 
@@ -239,8 +302,9 @@ export function render() {
         <button type="button" class="vr-entry-main" data-vr-open><span class="vr-e">🔄</span><span><b>Virada</b>
           <small>${s} ${s === 1 ? 'dia' : 'dias'} sem${w.vont ? ` · ${w.venc} de ${w.vont} ${w.vont === 1 ? 'vontade passou' : 'vontades passaram'}` : ''}</small></span></button>
         <button type="button" class="btn" data-vr-vontade>🌊 Vontade</button>
+        ${barAtivo() ? `<button type="button" class="linkish vr-pend" data-vr-bar>🍻 Modo bar ligado · ${num(barAtivo().doses)} de ${num(barAtivo().limite)} ${barAtivo().limite === 1 ? 'dose' : 'doses'} · abrir</button>` : ''}
         ${p ? `<button type="button" class="linkish vr-pend" data-vr-pend="${p.id}">${sosDe(p) ? '⏱️ Cronômetro ligado · ver' : `⏳ Como terminou a vontade ${quandoCurto(p.ts)}?`}</button>` : ''}
-      </div>`;
+      </div>${rotinaAgora(rotina()) ? rotinaHtml(rotina(), true) : ''}`;
     }
     bindEntry(hoje);
   }
@@ -255,6 +319,8 @@ function bindEntry(root) {
   $$('[data-vr-open]', root).forEach(b => b.onclick = open);
   $('[data-vr-vontade]', root)?.addEventListener('click', () => openVontade());
   $('[data-vr-pend]', root)?.addEventListener('click', e => openPendente(e.currentTarget.dataset.vrPend));
+  $('[data-vr-bar]', root)?.addEventListener('click', () => openBar());
+  bindRotina(root);
 }
 
 /* ================= Números ================= */
@@ -297,7 +363,8 @@ function renderScreen() {
   const top = topGatilhos(it), max = top[0]?.[1] || 1, pend = pendentes(it);
   const itens = [
     ...S().virVontades.filter(v => v.itemId === it.id).map(v => ({ t: v.ts, k: 'v', v })),
-    ...logsOf(it).map(l => ({ t: l.ts, k: 'c', l })),
+    ...logsOf(it).filter(l => !S().virBar.some(b => b.registroId === l.id)).map(l => ({ t: l.ts, k: 'c', l })),
+    ...S().virBar.filter(b => b.itemId === it.id && b.fim).map(b => ({ t: b.inicio, k: 'b', b })),
   ].sort((a, b) => b.t - a.t);
   box.innerHTML = `
     <button type="button" class="linkish vr-back" data-vr-back>‹ Voltar</button>
@@ -306,9 +373,11 @@ function renderScreen() {
       <p class="muted small">${last ? `Último registro: ${quando(last)}` : 'Nenhum registro ainda'} · <button type="button" class="linkish" data-vr-troca>trocar hábito</button></p>
       <div class="vr-acts">
         <button type="button" class="btn primary" data-vr-vontade>🌊 Estou com vontade</button>
-        <button type="button" class="btn" data-vr-consumo>${esc(it.emoji)} Registrar consumo</button>
+        <div class="vr-acts2"><button type="button" class="btn" data-vr-consumo>${esc(it.emoji)} Registrar consumo</button>
+        <button type="button" class="btn" data-vr-bar>🍻 ${barAtivo() ? 'Modo bar ligado' : 'Modo bar'}</button></div>
       </div>
     </div>
+    ${barAtivo() ? barResumo(barAtivo()) : ''}
     ${pend.map(v => `<button type="button" class="panel vr-pend-row" data-vr-pend="${v.id}">${sosDe(v) ? '⏱️' : '⏳'} <span>Vontade de ${quando(v.ts)} (${v.intensidade}/10)<small>${sosDe(v) ? 'Cronômetro ligado' : 'Como terminou?'}</small></span><i>›</i></button>`).join('')}
     <div class="panel">
       <h2>Últimos 7 dias</h2>
@@ -324,6 +393,7 @@ function renderScreen() {
         : '<p class="muted small">Marque o que puxou a vontade ou o consumo. Com o tempo, os padrões aparecem aqui.</p>'}
     </div>
     ${ferramentas()}
+    ${rotinaPainel()}
     <div class="panel">
       <h2>Histórico</h2>
       ${itens.length ? `<div class="vr-list">${itens.slice(0, limite).map(row).join('')}</div>
@@ -340,8 +410,39 @@ function renderScreen() {
   $$('[data-vr-pend]', box).forEach(b => b.onclick = () => openPendente(b.dataset.vrPend));
   $('[data-vr-ests]', box).onclick = openEstrategias;
   $('[data-vr-bebs]', box).onclick = openBebidas;
+  $$('[data-vr-bar]', box).forEach(b => b.onclick = () => openBar());
+  $('[data-vr-rot]', box).onclick = openRotina;
+  bindRotina(box);
+  $$('[data-vr-s]', box).forEach(b => b.onclick = () => openSessao(b.dataset.vrS));
   $$('[data-vr-v]', box).forEach(b => b.onclick = () => openVontade(b.dataset.vrV));
   $$('[data-vr-c]', box).forEach(b => b.onclick = () => openConsumo({ logId: b.dataset.vrC }));
+}
+function barResumo(b) {
+  const pct = b.limite ? Math.min(100, b.doses / b.limite * 100) : (b.doses ? 100 : 0);
+  return `<button type="button" class="panel vr-bar-ativo ${b.doses > b.limite ? 'over' : ''}" data-vr-bar>
+    <span class="vr-ic">🍻</span><span><b>Modo bar ligado</b><small>${num(b.doses)} de ${num(b.limite)} ${b.limite === 1 ? 'dose' : 'doses'}${b.semAlcool ? ` · ${b.semAlcool} sem álcool` : ''} · desde ${hm(b.inicio)}</small>
+    <i class="vr-meter" style="--w:${Math.round(pct)}%"></i></span><i>›</i></button>`;
+}
+function rotinaHtml(r, compacto) {
+  const feitos = rotinaFeitos(r), ok = feitos.length >= r.passos.length;
+  if (compacto && ok) return `<div class="panel vr-rot vr-rot-ok">🌅 <b>Pós-trabalho completo</b> <small class="muted">${feitos.length}/${r.passos.length}</small></div>`;
+  return `<div class="${compacto ? 'panel ' : ''}vr-rot"><div class="v-sec-h"><h2>🌅 ${esc(r.nome || 'Pós-trabalho')}</h2><small class="muted">${feitos.length}/${r.passos.length}</small></div>
+    <div class="vr-passos">${r.passos.map(p => `<button type="button" class="vr-passo ${feitos.includes(p) ? 'on' : ''}" data-passo="${esc(p)}" aria-pressed="${feitos.includes(p)}">${esc(p)}</button>`).join('')}</div></div>`;
+}
+function bindRotina(root) {
+  const r = rotina(); if (!r) return;
+  $$('[data-passo]', root).forEach(b => b.onclick = () => marcarPasso(r, b.dataset.passo));
+}
+function rotinaPainel() {
+  const r = rotina();
+  if (!r) return `<div class="panel"><h2>🌅 Pós-trabalho</h2>
+    <p class="muted small">O fim do expediente é um dos momentos de maior vontade. Uma sequência pronta (banho, comer, caminhar…) ajuda a atravessar.</p>
+    <button type="button" class="btn block" data-vr-rot>Montar minha rotina</button></div>`;
+  const q = rotinaQuinzena(r);
+  return `<div class="panel">
+    ${rotinaAgora(r) ? rotinaHtml(r) : `<div class="v-sec-h"><h2>🌅 ${esc(r.nome || 'Pós-trabalho')}</h2></div>`}
+    <p class="muted small">${r.ativo ? `${C.daysText(r.dias)}, a partir das ${r.inicio}${temLembrete(r) ? ' · 🔔 com lembrete' : ''}` : 'Pausada'}${q.total ? ` · completa em ${q.feitos} de ${q.total} ${q.total === 1 ? 'dia' : 'dias'}${q.total >= 7 ? ' nas últimas 2 semanas' : ''}` : ''}</p>
+    <button type="button" class="linkish" data-vr-rot>Editar rotina</button></div>`;
 }
 function ferramentas() {
   const usadas = S().virEstrategias.map(e => [e, estStats(e.id)]).filter(([, st]) => st.n).sort((a, b) => b[1].ok / b[1].n - a[1].ok / a[1].n || b[1].n - a[1].n).slice(0, 4);
@@ -355,6 +456,12 @@ function ferramentas() {
     </div>`;
 }
 function row(x) {
+  if (x.k === 'b') {
+    const b = x.b;
+    return `<button type="button" class="vr-row" data-vr-s="${b.id}"><span class="vr-ic">🍻</span><span><b>Modo bar · ${num(b.doses)} de ${num(b.limite)} ${b.limite === 1 ? 'dose' : 'doses'}</b>
+      <small>${quando(b.inicio)}${b.local ? ` · ${label(LOCAIS, b.local).replace(/^\S+ /, '')}` : ''}${b.semAlcool ? ` · ${b.semAlcool} sem álcool` : ''}</small></span>
+      <em class="vr-res ${b.resultado === 'dentro' ? 'resisti' : ''}">${b.resultado === 'dentro' ? '🎯 No combinado' : '↗️ Passou'}</em></button>`;
+  }
   if (x.k === 'v') {
     const v = x.v, g = gatTxt(v.gatilhos || []);
     return `<button type="button" class="vr-row" data-vr-v="${v.id}"><span class="vr-ic">🌊</span><span><b>Vontade ${v.intensidade}/10</b>
@@ -374,7 +481,7 @@ function aviso() {
 }
 
 /* ================= Vontade ================= */
-function openVontade(id) {
+function openVontade(id, pre = {}) {
   const it = card(); if (!it) return open();
   if (ensureGatilhos() | ensureEstrategias()) C.save();
   const v = id ? S().virVontades.find(x => x.id === id) : null;
@@ -384,7 +491,7 @@ function openVontade(id) {
         <input type="range" name="intensidade" min="0" max="10" step="1" value="${v?.intensidade ?? 5}" aria-label="Intensidade da vontade"></div>
       <div><span class="v-lbl">O que puxou?</span>${gatChips(v?.gatilhos || [])}</div>
       <details class="more-det" ${v && (v.local || v.companhia || v.humor) ? 'open' : ''}><summary>Onde, com quem e como você está</summary>
-        <div><span class="v-lbl">Onde</span>${chipSel('local', LOCAIS, v?.local)}</div>
+        <div><span class="v-lbl">Onde</span>${chipSel('local', LOCAIS, v?.local ?? pre.local)}</div>
         <div><span class="v-lbl">Com quem</span>${chipSel('companhia', COMPANHIAS, v?.companhia)}</div>
         <div><span class="v-lbl">Como você está</span>${chipSel('humor', C.MOODS.slice(1).map((m, i) => [String(i + 1), m]), v?.humor ? String(v.humor) : null)}</div>
       </details>
@@ -701,6 +808,184 @@ function openBebida(id) {
   };
   $('[data-del]', d)?.addEventListener('click', () => (row ? tirar('Bebida excluída') : null));
   $('[data-reset]', d)?.addEventListener('click', () => tirar('Bebida restaurada'));
+}
+
+/* ================= Modo bar (janelas) ================= */
+function openBar() {
+  const it = card(); if (!it) return open();
+  const b = barAtivo();
+  if (b) return openBarAtivo(b);
+  const money = C.impactOf(it) === 'dinheiro', fav = favoritas();
+  const d = sheet(`<div class="dt-head"><h2>🍻 Modo bar</h2>${closeBtn}</div>
+    <p class="muted">Combine com você mesmo antes de sair. Durante a saída, é só tocar em +1.</p>
+    <form class="v-form" id="vr-bsf">
+      <div><span class="v-lbl">Meu limite hoje</span>
+        <div class="vr-step"><button type="button" class="btn" data-step="-1" aria-label="Menos">−</button>
+          <input type="number" name="limite" min="0" step="1" inputmode="numeric" value="2" aria-label="Limite de doses">
+          <button type="button" class="btn" data-step="1" aria-label="Mais">+</button></div>
+        <small class="muted">0 = sair sem beber álcool.</small></div>
+      <div><span class="v-lbl">Onde</span>${chipSel('local', LOCAIS, 'bar')}</div>
+      <div><span class="v-lbl">O que costuma pedir</span>${chipSel('bebida', BEBIDAS, 'cerveja')}</div>
+      ${money ? `<label>Preço por dose (R$)<input type="number" name="preco" min="0" step="0.01" inputmode="decimal" placeholder="opcional"></label>` : ''}
+      <ul class="vr-dicas">${DICAS_BAR.map(x => `<li>${x}</li>`).join('')}</ul>
+      ${fav.length ? `<p class="vr-fav-line">🥤 Suas sem álcool: ${fav.map(x => `${x.emoji} ${esc(x.nome)}`).join(' · ')}</p>` : ''}
+      <div class="actions"><span class="grow"></span><button type="submit" class="btn primary">Começar</button></div>
+    </form>`, { cls: 'vr-sheet' });
+  bindClose(d); bindChips(d);
+  const f = $('#vr-bsf', d);
+  $$('[data-step]', d).forEach(x => x.onclick = () => { f.limite.value = Math.max(0, (+f.limite.value || 0) + +x.dataset.step); });
+  f.onsubmit = e => {
+    e.preventDefault();
+    const nb = { id: C.uid(), itemId: it.id, inicio: Date.now(), fim: null, local: chipVal(d, 'local'), limite: Math.max(0, Math.round(+f.limite.value || 0)),
+      doses: 0, semAlcool: 0, bebida: chipVal(d, 'bebida'), precoDose: money && f.preco.value !== '' ? Math.max(0, +f.preco.value) : null, registroId: null, resultado: null, nota: null };
+    S().virBar.push(nb); C.save(); C.render();
+    d.close(); openBarAtivo(nb);
+  };
+}
+/** Uma dose a mais ou a menos: a sessão inteira vira UM registro no card, com o episódio ligado. */
+function mudarDose(b, delta) {
+  const st = S(), it = st.items.find(i => i.id === b.itemId); if (!it) return;
+  b.doses = Math.max(0, b.doses + delta);
+  let log = b.registroId && st.logs.find(l => l.id === b.registroId);
+  const cost = b.precoDose != null ? Math.round(b.precoDose * b.doses * 100) / 100 : null;
+  if (b.doses && !log) {
+    log = { id: C.uid(), itemId: it.id, ts: Date.now(), qty: 1, cost, note: C.buildNote([], 'Modo bar') };
+    st.logs.push(log); b.registroId = log.id;
+    st.virEpisodios.push({ id: C.uid(), registroId: log.id, itemId: it.id, doses: b.doses, bebida: b.bebida, planejado: true, vontadeAntes: null,
+      local: b.local, companhia: null, gatilhos: b.local === 'bar' && gat('g-bar-restaurante') ? ['g-bar-restaurante'] : [], createdAt: Date.now() });
+  } else if (log && !b.doses) {
+    st.logs = st.logs.filter(l => l !== log); st.moods = st.moods.filter(m => m.logId !== log.id);
+    st.virEpisodios = st.virEpisodios.filter(e => e.registroId !== log.id); b.registroId = null;
+  } else if (log) {
+    log.cost = cost;
+    const ep = epOf(log.id); if (ep) ep.doses = b.doses;
+  }
+  C.save(); C.render();
+}
+function openBarAtivo(b) {
+  const d = sheet(`<div class="dt-head"><h2>🍻 Modo bar</h2>${closeBtn}</div><div id="vr-bar-body"></div>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  const body = $('#vr-bar-body', d), fav = favoritas();
+  const draw = () => {
+    const over = b.doses > b.limite, pct = b.limite ? Math.min(100, b.doses / b.limite * 100) : (b.doses ? 100 : 0);
+    body.innerHTML = `
+      <p class="muted small">Desde ${hm(b.inicio)}${b.local ? ` · ${label(LOCAIS, b.local)}` : ''}</p>
+      <div class="vr-cont ${over ? 'over' : ''}">
+        <div><span class="v-lbl">Doses</span><b>${num(b.doses)}<small> / ${num(b.limite)}</small></b>
+          <div class="vr-cbtns"><button type="button" class="btn" data-d="-1" aria-label="Uma dose a menos" ${b.doses ? '' : 'disabled'}>−</button><button type="button" class="btn primary" data-d="1">+1 dose</button></div></div>
+        <div><span class="v-lbl">Sem álcool</span><b>${b.semAlcool}</b>
+          <div class="vr-cbtns"><button type="button" class="btn" data-s="-1" aria-label="Uma a menos" ${b.semAlcool ? '' : 'disabled'}>−</button><button type="button" class="btn" data-s="1">+1 🥤</button></div></div>
+      </div>
+      <i class="vr-meter ${over ? 'over' : ''}" style="--w:${Math.round(pct)}%"></i>
+      <p class="vr-dica">${dicaBar(b)}</p>
+      ${fav.length ? `<p class="vr-fav-line">🥤 ${fav.map(x => `${x.emoji} ${esc(x.nome)}`).join(' · ')}</p>` : ''}
+      <button type="button" class="btn block" data-vont>🌊 Bateu uma vontade forte</button>
+      <button type="button" class="btn block danger-soft" data-fim>Encerrar a saída</button>`;
+    $$('[data-d]', body).forEach(x => x.onclick = () => { mudarDose(b, +x.dataset.d); draw(); });
+    $$('[data-s]', body).forEach(x => x.onclick = () => { b.semAlcool = Math.max(0, b.semAlcool + +x.dataset.s); C.save(); C.render(); draw(); });
+    $('[data-vont]', body).onclick = () => { d.close(); openVontade(null, { local: b.local }); };
+    $('[data-fim]', body).onclick = () => encerrarBar(b, d);
+  };
+  draw();
+}
+function encerrarBar(b, d0) {
+  d0.close();
+  const dentro = b.doses <= b.limite;
+  const d = sheet(`<div class="dt-head"><h2>${dentro ? '🎯 No combinado' : 'Saída encerrada'}</h2>${closeBtn}</div>
+    <p>${num(b.doses)} de ${num(b.limite)} ${b.limite === 1 ? 'dose' : 'doses'}${b.semAlcool ? ` e ${b.semAlcool} sem álcool` : ''}.</p>
+    <p class="muted">${dentro ? 'Você combinou e cumpriu. Isso é treino para as próximas.' : 'Passar do limite também ensina: o que fez a conta subir? Anote, se quiser.'}</p>
+    <form class="v-form" id="vr-bef"><label>Como foi<input name="nota" maxlength="300" placeholder="opcional"></label>
+      <div class="actions"><button type="button" class="btn" data-volta>Voltar</button><span class="grow"></span><button type="submit" class="btn primary">Encerrar</button></div></form>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  $('[data-volta]', d).onclick = () => { d.close(); openBarAtivo(b); };
+  $('#vr-bef', d).onsubmit = e => {
+    e.preventDefault();
+    Object.assign(b, { fim: Date.now(), resultado: dentro ? 'dentro' : 'passou', nota: e.target.nota.value.trim() || null });
+    d.close(); C.save(); C.render();
+    C.toast(dentro ? '🎯 Saída no combinado. Boa!' : 'Saída registrada. Amanhã é outro dia.');
+  };
+}
+/** Sessão já encerrada: ver, corrigir a nota ou excluir. */
+function openSessao(id) {
+  const b = S().virBar.find(x => x.id === id); if (!b) return;
+  const d = sheet(`<div class="dt-head"><h2>🍻 Modo bar</h2>${closeBtn}</div>
+    <p>${quando(b.inicio)}${b.fim ? ` até ${hm(b.fim)}` : ''}${b.local ? ` · ${label(LOCAIS, b.local)}` : ''}</p>
+    <p><b>${num(b.doses)} de ${num(b.limite)}</b> ${b.limite === 1 ? 'dose' : 'doses'}${b.semAlcool ? ` · ${b.semAlcool} sem álcool` : ''} · ${b.resultado === 'dentro' ? '🎯 no combinado' : '↗️ passou do limite'}</p>
+    <form class="v-form" id="vr-sf"><label>Como foi<input name="nota" maxlength="300" value="${esc(b.nota || '')}"></label>
+      <div class="actions"><button type="button" class="btn danger" data-del>Excluir</button><span class="grow"></span><button type="submit" class="btn primary">Salvar</button></div></form>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  $('#vr-sf', d).onsubmit = e => { e.preventDefault(); b.nota = e.target.nota.value.trim() || null; d.close(); C.save(); C.render(); };
+  $('[data-del]', d).onclick = () => {
+    if (!confirm('Excluir esta saída? O registro de consumo dela também sai.')) return;
+    const st = S(), i = st.virBar.indexOf(b), log = b.registroId && st.logs.find(l => l.id === b.registroId);
+    const li = log ? st.logs.indexOf(log) : -1, moods = log ? st.moods.filter(m => m.logId === log.id) : [];
+    st.virBar.splice(i, 1);
+    let undoV = () => {};
+    if (log) { st.logs.splice(li, 1); st.moods = st.moods.filter(m => m.logId !== log.id); undoV = onLogsRemoved([log.id]); }
+    d.close(); C.save(); C.render();
+    C.toast('Saída excluída', () => { const s2 = S(); if (log) { s2.logs.splice(li, 0, log); s2.moods.push(...moods); undoV(); } s2.virBar.splice(i, 0, b); C.save(); C.render(); });
+  };
+}
+
+/* ================= Rotina pós-trabalho (editar) ================= */
+function openRotina() {
+  const r = rotina(), sel = r?.passos || PASSOS.slice(0, 4), extras = sel.filter(p => !PASSOS.includes(p));
+  const dias = r?.dias || [1, 2, 3, 4, 5];
+  const d = sheet(`<div class="dt-head"><h2>🌅 Pós-trabalho</h2>${closeBtn}</div>
+    <p class="muted small">Uma sequência curta para o fim do expediente. Ela aparece no Hoje a partir do horário escolhido.</p>
+    <form class="v-form" id="vr-rf">
+      <label>A partir de<input type="time" name="inicio" value="${r?.inicio || '18:00'}" required></label>
+      <div><span class="v-lbl">Dias</span><div class="days">${C.WEEKDAYS.map((x, i) => `<button type="button" class="day ${dias.includes(i) ? 'on' : ''}" data-day="${i}" aria-label="${C.WEEKDAY_NAMES[i]}">${x}</button>`).join('')}</div></div>
+      <div><span class="v-lbl">Passos (na ordem em que tocar)</span>
+        <div class="presets left vr-gats" id="vr-ps">${[...sel, ...PASSOS.filter(p => !sel.includes(p))].map(p => `<button type="button" class="preset ${sel.includes(p) ? 'on' : ''}" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div>
+        <div class="row"><input name="novo" maxlength="40" placeholder="Outro passo (ex.: 🐶 Passear com o cachorro)" class="grow" aria-label="Outro passo"><button type="button" class="btn" data-add>＋</button></div></div>
+      ${C.logado() ? `<label class="vr-check"><input type="checkbox" name="lembrar" ${!r || temLembrete(r) ? 'checked' : ''}> 🔔 Me avisar no horário</label><p class="muted small" id="vr-push"></p>`
+        : '<p class="muted small">🔔 Entre na sua conta (em Ajustes) para receber um aviso no horário.</p>'}
+      ${r ? `<label class="vr-check"><input type="checkbox" name="ativo" ${r.ativo ? 'checked' : ''}> Rotina ligada</label>` : ''}
+      <div class="actions">${r ? '<button type="button" class="btn danger" data-del>Excluir</button>' : ''}<span class="grow"></span><button type="submit" class="btn primary">Salvar</button></div>
+    </form>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  const f = $('#vr-rf', d), ps = $('#vr-ps', d);
+  let ordem = [...sel];
+  const bindP = () => $$('[data-p]', ps).forEach(b => b.onclick = () => {
+    const p = b.dataset.p; b.classList.toggle('on');
+    ordem = b.classList.contains('on') ? [...ordem, p] : ordem.filter(x => x !== p);
+  });
+  bindP();
+  $$('.day', d).forEach(b => b.onclick = () => b.classList.toggle('on'));
+  $('[data-add]', d).onclick = () => {
+    const p = f.novo.value.trim(); if (!p || ordem.includes(p)) return;
+    ps.insertAdjacentHTML('beforeend', `<button type="button" class="preset on" data-p="${esc(p)}">${esc(p)}</button>`);
+    ordem.push(p); f.novo.value = ''; bindP();
+  };
+  const aviso = $('#vr-push', d);
+  if (aviso) C.pushState().then(stt => {
+    if (stt === 'on') return;
+    aviso.innerHTML = stt === 'off' ? 'As notificações estão desligadas neste celular. <button type="button" class="linkish" data-push>Ativar</button>'
+      : stt === 'denied' ? 'As notificações estão bloqueadas neste celular. Veja como liberar em Ajustes.' : 'Este navegador não recebe notificações.';
+    $('[data-push]', aviso)?.addEventListener('click', async () => { try { await C.enablePush(); aviso.textContent = '✅ Notificações ativadas.'; } catch (err) { aviso.textContent = err.message; } });
+  }).catch(() => {});
+  f.onsubmit = e => {
+    e.preventDefault();
+    const diasSel = $$('.day.on', d).map(b => +b.dataset.day).sort();
+    if (!ordem.length) { C.toast('Escolha pelo menos um passo.'); return; }
+    if (!diasSel.length) { C.toast('Escolha pelo menos um dia.'); return; }
+    const data = { inicio: f.inicio.value || '18:00', dias: diasSel, passos: ordem, ativo: f.ativo ? f.ativo.checked : true };
+    let x = r;
+    if (x) Object.assign(x, data);
+    else { x = { id: C.uid(), nome: 'Pós-trabalho', ...data, lembreteId: null, createdAt: Date.now() }; S().virRotinas.push(x); }
+    if (f.lembrar) syncLembrete(x, f.lembrar.checked); else if (x.lembreteId) syncLembrete(x, true);
+    d.close(); C.save(); C.render();
+    C.toast(`🌅 Rotina salva: ${C.daysText(x.dias)}, a partir das ${x.inicio}.`);
+  };
+  $('[data-del]', d)?.addEventListener('click', () => {
+    if (!confirm('Excluir a rotina pós-trabalho e o que foi marcado nela?')) return;
+    const st = S();
+    syncLembrete(r, false);
+    st.virRotinaDias = st.virRotinaDias.filter(x => x.rotinaId !== r.id);
+    st.virRotinas = st.virRotinas.filter(x => x !== r);
+    d.close(); C.save(); C.render(); C.toast('Rotina excluída');
+  });
 }
 
 /* ================= Trocar hábito acompanhado ================= */
