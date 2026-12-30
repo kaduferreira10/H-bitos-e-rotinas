@@ -1,5 +1,6 @@
-import * as sync from './sync.js?v=35';
-import * as vida from './vida.js?v=35';
+import * as sync from './sync.js?v=36';
+import * as vida from './vida.js?v=36';
+import * as virada from './virada.js?v=36';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -40,22 +41,58 @@ function load() {
   }
 }
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
-  catch { toast('⚠️ Não foi possível salvar neste aparelho (sem espaço?). Exporte um backup.'); }
+  if (!writeState()) toast('⚠️ Não foi possível salvar neste aparelho (sem espaço?). Exporte um backup.');
   sync.schedule();
 }
 
-/* Cópias automáticas: uma por dia, com o estado de quando o app foi aberto; guarda as 5 mais novas. */
+/* ================= Espaço no aparelho =================
+ * Tudo fica no localStorage, que tem limite por site (cerca de 5 MB; no Safari, metade disso em
+ * caracteres). Ocupam espaço: os dados, a cópia de comparação da nuvem e as cópias automáticas.
+ * Regra: os dados sempre têm prioridade. Se faltar espaço, apagam-se primeiro as cópias automáticas
+ * mais antigas; os dados e a cópia de comparação nunca são apagados para liberar espaço. */
+const STORAGE_LIMIT = 2500000; // estimativa conservadora, em caracteres
+const AUTO_MAX = 5, AUTO_MIN = 2;
+function storageUsed() {
+  let n = 0;
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += k.length + (localStorage.getItem(k) || '').length; }
+  return n;
+}
+/** Apaga a cópia automática mais antiga, mantendo sempre a mais recente. true se liberou algo. */
+function freeSpace() {
+  const ks = autoKeys();
+  if (ks.length <= 1) return false;
+  localStorage.removeItem(ks[ks.length - 1]);
+  return true;
+}
+/** Grava os dados; se faltar espaço, libera cópias automáticas e tenta de novo. */
+function writeState() {
+  const v = JSON.stringify(state);
+  for (;;) {
+    try { localStorage.setItem(STORE_KEY, v); return true; }
+    catch { if (!freeSpace()) break; }
+  }
+  // último recurso: a cópia automática mais recente (os dados atuais valem mais que uma cópia antiga)
+  autoKeys().forEach(k => localStorage.removeItem(k));
+  try { localStorage.setItem(STORE_KEY, v); return true; } catch { return false; }
+}
+
+/* Cópias automáticas: uma por dia, com o estado de quando o app foi aberto.
+ * Guarda até 5; se o espaço estiver ficando curto, guarda menos (no mínimo 2). */
 const localDay = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const autoKeys = () => Object.keys(localStorage).filter(k => k.startsWith(AUTO_PREFIX)).sort().reverse();
 function autoBackup() {
   if (loadProblem || !STATE_KEYS.some(k => state[k].length)) return;
   const key = AUTO_PREFIX + localDay();
   if (localStorage.getItem(key)) return;
-  try { localStorage.setItem(key, JSON.stringify(state)); } catch { return; }
-  autoKeys().slice(5).forEach(k => localStorage.removeItem(k));
+  const v = JSON.stringify(state);
+  const keep = storageUsed() + v.length > STORAGE_LIMIT * 0.5 ? AUTO_MIN : AUTO_MAX;
+  autoKeys().slice(keep - 1).forEach(k => localStorage.removeItem(k)); // abre espaço antes de criar
+  if (storageUsed() + v.length > STORAGE_LIMIT * 0.85) return; // sem folga: não arrisca os dados por uma cópia
+  try { localStorage.setItem(key, v); } catch { return; }
 }
 autoBackup();
+// App instalado: pede ao navegador para não apagar os dados sozinho quando o aparelho estiver sem espaço.
+if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.().catch(() => {});
 let checkingGoals = false;
 function afterChange() { if (!checkingGoals) { checkingGoals = true; try { checkGoals(); checkChallenges(); } finally { checkingGoals = false; } } }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -207,7 +244,8 @@ function render() {
   if (currentView === 'cards') { renderCards(); renderChallenges(); renderGoals(); }
   if (currentView === 'metas') vida.renderMetas();
   if (currentView === 'eu') vida.renderEu();
-  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderMoneyToggle(); renderReminders(); renderBackups(); renderLock(); }
+  if (currentView === 'ajustes') { renderAccount(); renderAppearance(); renderMoneyToggle(); renderViradaToggle(); renderReminders(); renderBackups(); renderLock(); }
+  virada.render();
   vida.refreshSheets();
 }
 /* Dinheiro e tempo gastos: agora são opcionais (aparecem só para quem usa) */
@@ -215,6 +253,11 @@ const MONEY_KEY = 'habitos-rotinas:economia';
 function moneyOn() {
   const v = localStorage.getItem(MONEY_KEY);
   return v == null ? state.items.some(i => isBad(i) && (i.cost > 0 || i.minutes > 0)) : v === '1';
+}
+function renderViradaToggle() {
+  const c = $('#virada-toggle'); if (!c) return;
+  c.checked = virada.isOn();
+  c.onchange = () => { virada.setOn(c.checked); render(); };
 }
 function renderMoneyToggle() {
   const c = $('#money-toggle'); if (!c) return;
@@ -2041,7 +2084,15 @@ $('#input-import').onchange = async e => {
   e.target.value = '';
 };
 /* ---------- Cópias automáticas e dados danificados ---------- */
+function renderStorage() {
+  const used = storageUsed(), pct = Math.min(100, Math.round(used / STORAGE_LIMIT * 100));
+  const kb = used < 1e6 ? `${Math.max(1, Math.round(used / 1024))} KB` : `${(used / 1048576).toFixed(1).replace('.', ',')} MB`;
+  const el = $('#storage-info');
+  el.textContent = `Espaço usado neste aparelho: ${kb} (${pct}% do limite)` + (pct >= 70 ? ' · Está ficando cheio: exporte um backup.' : '');
+  el.classList.toggle('warn-text', pct >= 70);
+}
 function renderBackups() {
+  renderStorage();
   const keys = autoKeys();
   $('#auto-backups').innerHTML = keys.length ? `
     <h3 style="margin:14px 0 4px">Cópias automáticas deste aparelho</h3>
@@ -2195,9 +2246,10 @@ const syncHooks = {
   getState: () => state,
   setState: s => {
     state = normState(s);
-    localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    if (!writeState()) throw new Error('Sem espaço neste aparelho para salvar os dados da nuvem.');
     render();
   },
+  freeSpace,
   onStatus: (kind, msg = '') => {
     syncState = { kind, msg };
     const dot = $('#sync-dot');
@@ -2402,6 +2454,7 @@ async function maybeWelcome() {
 }
 
 /* ================= Início ================= */
+virada.init({ st: () => state, save, render, toast, uid, go });
 vida.init({
   st: () => state, save, render, toast, uid, go, celebrate, quickLog, streak, cardColor, setCheckin, todayCheckin, MOODS,
   chStatus, chTitle, renderReflections, allowWipe: () => sync.allowWipe(), renderEconomia: () => { renderForecast(); renderStats(); },

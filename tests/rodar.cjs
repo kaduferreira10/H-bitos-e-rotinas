@@ -1,0 +1,298 @@
+// Testes de regressão do Norte. Uso: node tests/rodar.cjs   (detalhes em tests/README.md)
+// Abre o app num celular simulado (Chromium + Playwright), sem internet: a nuvem é o simulador
+// tests/mock-neon.js. Cada teste confere um comportamento que já existe e não pode quebrar.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+const { chromium, devices } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const MOCK = fs.readFileSync(path.join(__dirname, 'mock-neon.js'), 'utf8');
+const D = 864e5;
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+
+/* ---------- servidor local dos arquivos do app ---------- */
+function serve() {
+  const srv = http.createServer((req, res) => {
+    let f = decodeURIComponent(req.url.split('?')[0]);
+    if (f.endsWith('/')) f += 'index.html';
+    const file = path.join(ROOT, f);
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv)));
+}
+
+/* ---------- dados de exemplo ---------- */
+const now = Date.now();
+const item = (id, emoji, name, kind, extra = {}) => ({ id, emoji, name, kind, impact: kind === 'habito' || kind === 'rotina' ? undefined : 'saude', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 2, why: '', createdAt: now - 40 * D, ...extra });
+const baseState = () => ({
+  items: [item('e', '🏃', 'Exercício', 'habito'), item('b', '🍺', 'Bebida alcoólica', 'habito_ruim', { impact: 'dinheiro', cost: 30 })],
+  logs: [{ id: 'l1', itemId: 'e', ts: now - D, qty: 1, cost: null, note: '' }, { id: 'l2', itemId: 'b', ts: now - 3 * D, qty: 1, cost: 40, note: '[Estresse] dia longo' }],
+  moods: [], reflections: [], goals: [], reminders: [], challenges: [], ident: [], objetivos: [], etapas: [], tarefas: [], revisoes: [],
+});
+const TABLES = ['hab_cards', 'hab_registros', 'hab_reflexoes', 'hab_metas', 'hab_lembretes', 'hab_humor', 'hab_desafios', 'hab_identidade', 'hab_objetivos', 'hab_etapas', 'hab_tarefas', 'hab_revisoes'];
+const emptyDb = () => Object.fromEntries(TABLES.map(t => [t, []]));
+const cardRow = (id, name, kind) => ({ id, emoji: '•', name, kind, level: 3, goal: kind === 'habito' ? 'aumentar' : 'dinheiro', unit: 'vez', cost: 0, minutes: 0, color: null, objetivo_id: null, valor: null, daily_limit: null, health: 0, why: '', created_at: new Date(now - 60 * D).toISOString() });
+const logRow = (i, card) => ({ id: 'r' + String(i).padStart(6, '0'), card_id: card, ts: new Date(now - (i % 300) * D - i * 1000).toISOString(), qty: 1, cost: null, note: '' });
+
+/* ---------- abrir o app ---------- */
+let BASE, browser;
+async function open({ local = null, cloud = null, extra = {}, sw = false, welcome = false, quota = 0 } = {}) {
+  const ctx = await browser.newContext({ ...devices['Pixel 7'], locale: 'pt-BR', serviceWorkers: sw ? 'allow' : 'block', acceptDownloads: true });
+  // nada sai para a internet
+  await ctx.route(u => !u.href.startsWith(BASE), r => r.abort());
+  const cfg = cloud ? "export const NEON_AUTH_URL='https://auth.teste'; export const NEON_DATA_API_URL='https://api.teste';" : "export const NEON_AUTH_URL=''; export const NEON_DATA_API_URL='';";
+  await ctx.route('**/config.js*', r => r.fulfill({ contentType: 'text/javascript', body: cfg }));
+  if (cloud) await ctx.route('**/vendor/neon.js*', r => r.fulfill({ contentType: 'text/javascript', body: MOCK }));
+  const init = { local, cloud, extra, welcome, quota };
+  await ctx.addInitScript(i => {
+    if (i.quota) {
+      // simula um aparelho com pouco espaço: recusa gravar além de i.quota caracteres no total
+      const orig = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        let n = 0; for (let j = 0; j < this.length; j++) { const key = this.key(j); if (key !== k) n += key.length + this.getItem(key).length; }
+        if (this === localStorage && n + k.length + String(v).length > i.quota) throw new DOMException('cheio', 'QuotaExceededError');
+        return orig.call(this, k, v);
+      };
+      if (!sessionStorage.getItem('__seed')) { sessionStorage.setItem('__seed', '1'); for (const [k, v] of Object.entries(i.extra)) orig.call(localStorage, k, v); orig.call(localStorage, 'habitos-rotinas:v1', JSON.stringify(i.local)); orig.call(localStorage, 'habitos-rotinas:boas-vindas', '1'); orig.call(localStorage, 'habitos-rotinas:norte', '1'); }
+      return;
+    }
+    if (sessionStorage.getItem('__seed')) return;
+    sessionStorage.setItem('__seed', '1');
+    if (!i.welcome) { localStorage.setItem('habitos-rotinas:boas-vindas', '1'); localStorage.setItem('habitos-rotinas:norte', '1'); }
+    if (i.local) localStorage.setItem('habitos-rotinas:v1', JSON.stringify(i.local));
+    if (i.cloud) { localStorage.setItem('MOCKDB', JSON.stringify(i.cloud)); localStorage.setItem('habitos-rotinas:user', JSON.stringify({ id: 'u1', email: 'teste@exemplo.com' })); }
+    for (const [k, v] of Object.entries(i.extra)) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+  }, init);
+  const p = await ctx.newPage();
+  p.errs = [];
+  p.on('pageerror', e => p.errs.push(e.message));
+  p.on('dialog', d => d.accept());
+  await p.goto(BASE + '/');
+  await p.waitForFunction(() => document.querySelector('.view.active'), null, { timeout: 5000 }).catch(() => {});
+  p.ctx = ctx;
+  return p;
+}
+const ls = (p, k) => p.evaluate(k => { const v = localStorage.getItem(k); try { return JSON.parse(v); } catch { return v; } }, k);
+const local = p => ls(p, 'habitos-rotinas:v1');
+const cloudDb = p => ls(p, 'MOCKDB');
+const waitFor = (p, fn, arg, timeout = 8000) => p.waitForFunction(fn, arg, { timeout, polling: 100 });
+const view = (p, v) => p.click(`.tabbar [data-view=${v}]`);
+const noErrors = p => assert.deepEqual(p.errs, [], 'erros na página: ' + p.errs.join(' | '));
+
+/* ---------- testes ---------- */
+const T = [];
+const test = (name, fn) => T.push({ name, fn });
+
+test('primeiro uso: boas-vindas aparece e pode ser pulada', async () => {
+  const p = await open({ welcome: true });
+  await waitFor(p, () => document.querySelector('#dlg-welcome')?.open);
+  for (let i = 0; i < 6 && await p.evaluate(() => document.querySelector('#dlg-welcome').open); i++) { await p.click('#w-no'); await p.waitForTimeout(150); }
+  assert.equal(await p.evaluate(() => document.querySelector('#dlg-welcome').open), false);
+  assert.ok(await p.isVisible('#view-hoje'));
+  noErrors(p); await p.ctx.close();
+});
+
+test('hábitos: +1 num hábito e registro em "Dias sem"', async () => {
+  const p = await open({ local: baseState() });
+  await view(p, 'cards');
+  await p.click('#cards [data-plus=e]');
+  let st = await local(p);
+  assert.equal(st.logs.filter(l => l.itemId === 'e').length, 2);
+  assert.equal((await p.textContent('#cards [data-plus=e]')).trim(), '✓');
+  await p.click('#filters [data-f=sem]');
+  assert.match(await p.textContent('#cards .card[data-id=b] .c-days'), /3\s*dias/);
+  await p.click('#cards [data-plus=b]');
+  await p.fill('#form-quick [name=value]', '25');
+  await p.click('#form-quick button[value=save]');
+  await p.waitForTimeout(200);
+  st = await local(p);
+  const novos = st.logs.filter(l => l.itemId === 'b');
+  assert.equal(novos.length, 2);
+  assert.ok(novos.some(l => l.cost === 25));
+  noErrors(p); await p.ctx.close();
+});
+
+test('metas, etapas e tarefas: criar, concluir e continuar após reabrir', async () => {
+  const p = await open({ local: baseState() });
+  const top = () => p.locator('dialog.v-sheet[open]').last();
+  await view(p, 'metas');
+  await p.click('#fab');
+  await top().locator('input[name=titulo]').fill('Correr 10 km');
+  await top().locator('button.primary').click();
+  await p.click('#objs [data-oopen]');
+  await top().locator('[data-snew]').fill('Correr 5 km');
+  await top().locator('[data-sadd]').click();
+  await top().locator('[data-x]').click();
+  await view(p, 'hoje');
+  await p.fill('#quick-task input', 'Comprar tênis');
+  await p.press('#quick-task input', 'Enter');
+  await p.click('#hoje [data-tcheck]');
+  await p.reload();
+  const st = await local(p);
+  assert.equal(st.objetivos.length, 1);
+  assert.equal(st.etapas.length, 1);
+  assert.equal(st.tarefas.length, 1);
+  assert.ok(st.tarefas[0].doneAt);
+  noErrors(p); await p.ctx.close();
+});
+
+test('backup: exportar e importar devolvem os mesmos dados', async () => {
+  const p = await open({ local: baseState() });
+  await view(p, 'ajustes');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#btn-export')]);
+  const file = await dl.path();
+  const exported = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const before = await local(p);
+  for (const k of Object.keys(before)) assert.deepEqual(exported[k], before[k], 'exportação difere em ' + k);
+  const changed = { ...exported, items: exported.items.map(i => i.id === 'e' ? { ...i, name: 'Exercício (importado)' } : i) };
+  const tmp = path.join(require('os').tmpdir(), 'norte-backup-teste.json');
+  fs.writeFileSync(tmp, JSON.stringify(changed));
+  await p.setInputFiles('#input-import', tmp);
+  await p.waitForTimeout(300);
+  const after = await local(p);
+  assert.equal(after.items.find(i => i.id === 'e').name, 'Exercício (importado)');
+  assert.equal(after.logs.length, before.logs.length);
+  fs.unlinkSync(tmp);
+  noErrors(p); await p.ctx.close();
+});
+
+test('espaço: sem espaço, cópias antigas saem e os dados são salvos', async () => {
+  const big = 'x'.repeat(150000);
+  const autos = Object.fromEntries([1, 2, 3, 4, 5].map(i => [`habitos-rotinas:auto-2026-01-0${i}`, JSON.stringify({ ...baseState(), pad: big })]));
+  const st0 = baseState(); st0.reflections = [{ id: 'big', ts: now, mood: 3, text: 'y'.repeat(150000) }];
+  // aparelho com ~900 mil caracteres ocupados e limite de 800 mil: qualquer gravação nova falha sem liberar espaço
+  const p = await open({ local: st0, extra: autos, quota: 800000 });
+  await view(p, 'cards');
+  await p.click('#cards [data-plus=e]');
+  const st = await local(p);
+  assert.equal(st.logs.filter(l => l.itemId === 'e').length, 2, 'o registro novo precisa estar salvo');
+  const autosLeft = await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('habitos-rotinas:auto-')).sort());
+  assert.ok(autosLeft.length >= 1, 'a cópia mais recente deve ficar');
+  assert.ok(!(await p.isVisible('#toast:has-text("Não foi possível salvar")')));
+  await view(p, 'ajustes');
+  assert.match(await p.textContent('#storage-info'), /Espaço usado neste aparelho: .+ \(\d+% do limite\)/);
+  noErrors(p); await p.ctx.close();
+});
+
+test('espaço: cópias automáticas diminuem quando o aparelho está cheio', async () => {
+  const autos = Object.fromEntries([1, 2, 3, 4, 5].map(i => [`habitos-rotinas:auto-2026-01-0${i}`, JSON.stringify(baseState())]));
+  const p = await open({ local: baseState(), extra: { ...autos, filler: 'z'.repeat(1400000) } });
+  const ks = await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('habitos-rotinas:auto-')).sort());
+  assert.equal(ks.length, 2, 'com o aparelho acima de 50%, guarda 2 cópias: ' + ks);
+  assert.ok(ks.includes('habitos-rotinas:auto-2026-01-05'), 'mantém a mais recente das antigas');
+  noErrors(p); await p.ctx.close();
+});
+
+test('nuvem: envia, aparelho novo recebe tudo e alterações voltam', async () => {
+  const a = await open({ local: baseState(), cloud: emptyDb() });
+  await waitFor(a, () => (JSON.parse(localStorage.getItem('MOCKDB')).hab_registros || []).length === 2);
+  const db = await cloudDb(a);
+  assert.equal(db.hab_cards.length, 2);
+  await a.ctx.close();
+  const b = await open({ cloud: db });
+  await waitFor(b, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').logs || []).length === 2);
+  await view(b, 'cards');
+  await b.click('#cards [data-plus=e]');
+  await waitFor(b, () => JSON.parse(localStorage.getItem('MOCKDB')).hab_registros.length === 3);
+  noErrors(b); await b.ctx.close();
+});
+
+for (const cap of [1000, 300]) test(`nuvem: aparelho novo recebe 2.345 registros (servidor limita a ${cap} por pedido)`, async () => {
+  const db = emptyDb();
+  db.hab_cards = [cardRow('e', 'Exercício', 'habito')];
+  db.hab_registros = Array.from({ length: 2345 }, (_, i) => logRow(i, 'e'));
+  const p = await open({ cloud: db, extra: { MOCK_MAXROWS: String(cap) } });
+  await waitFor(p, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').logs || []).length > 0, null, 15000);
+  await p.waitForTimeout(500);
+  const st = await local(p);
+  assert.equal(st.logs.length, 2345);
+  assert.equal(new Set(st.logs.map(l => l.id)).size, 2345, 'sem repetidos');
+  assert.equal((await cloudDb(p)).hab_registros.length, 2345, 'nada apagado na nuvem');
+  noErrors(p); await p.ctx.close();
+});
+
+test('nuvem: envio de muitos registros vai em lotes', async () => {
+  const st = baseState();
+  st.logs = Array.from({ length: 1200 }, (_, i) => ({ id: 'n' + i, itemId: 'e', ts: now - i * 3600e3, qty: 1, cost: null, note: '' }));
+  const p = await open({ local: st, cloud: emptyDb() });
+  await waitFor(p, () => JSON.parse(localStorage.getItem('MOCKDB')).hab_registros.length === 1200, null, 15000);
+  const stats = await ls(p, 'MOCK_STATS');
+  assert.ok(stats['upsert:hab_registros'].every(n => n <= 500), 'lotes de até 500: ' + stats['upsert:hab_registros']);
+  noErrors(p); await p.ctx.close();
+});
+
+test('nuvem: falha no meio da leitura não altera nem apaga nada', async () => {
+  // aparelho já sincronizado (tem a cópia de comparação) e nuvem com 1.500 registros
+  const db = emptyDb();
+  db.hab_cards = [cardRow('e', 'Exercício', 'habito')];
+  db.hab_registros = Array.from({ length: 1500 }, (_, i) => logRow(i, 'e'));
+  const a = await open({ cloud: db });
+  await waitFor(a, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').logs || []).length === 1500, null, 15000);
+  await a.evaluate(() => localStorage.setItem('MOCK_FAIL', 'hab_registros:2'));
+  await a.reload();
+  await a.waitForTimeout(2500);
+  assert.equal((await local(a)).logs.length, 1500, 'o aparelho mantém tudo');
+  assert.equal((await cloudDb(a)).hab_registros.length, 1500, 'a nuvem mantém tudo');
+  const stats = await ls(a, 'MOCK_STATS');
+  assert.ok(!stats['delete:hab_registros'], 'nenhuma exclusão enviada');
+  a.errs = a.errs.filter(e => !/falha simulada/.test(e));
+  noErrors(a); await a.ctx.close();
+});
+
+test('VIRADA: desligado por padrão e sem mudar nenhuma tela', async () => {
+  const snap = p => p.evaluate(() => ['#view-hoje', '#view-metas', '#view-cards', '#view-eu'].map(s => document.querySelector(s).innerHTML.replace(/\s+/g, ' ')));
+  const p = await open({ local: baseState() });
+  assert.equal(await p.evaluate(() => document.body.classList.contains('virada-on')), false);
+  const dadosAntes = await local(p);
+  const views = async () => { const out = []; for (const v of ['hoje', 'metas', 'cards', 'eu']) { await view(p, v); out.push(...await snap(p)); } return out; };
+  const off = await views();
+  await view(p, 'ajustes');
+  assert.equal(await p.isChecked('#virada-toggle'), false);
+  await p.check('#virada-toggle');
+  assert.equal(await p.evaluate(() => document.body.classList.contains('virada-on')), true);
+  await p.reload();
+  await view(p, 'ajustes');
+  assert.equal(await p.isChecked('#virada-toggle'), true, 'a escolha continua depois de reabrir');
+  const on = await views();
+  assert.deepEqual(on, off, 'na Fase 0, ligar não muda nenhuma tela');
+  await view(p, 'ajustes');
+  await p.uncheck('#virada-toggle');
+  assert.equal(await p.evaluate(() => document.body.classList.contains('virada-on')), false);
+  assert.deepEqual(await local(p), dadosAntes, 'ligar e desligar não mexe nos dados');
+  noErrors(p); await p.ctx.close();
+});
+
+test('PWA: abre sem internet depois da primeira visita', async () => {
+  const p = await open({ local: baseState(), sw: true });
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.reload();
+  await waitFor(p, () => !!navigator.serviceWorker.controller);
+  await p.ctx.setOffline(true);
+  await p.reload();
+  assert.ok(await p.isVisible('#view-hoje'));
+  await view(p, 'cards');
+  assert.equal(await p.locator('#cards .card').count(), 1);
+  noErrors(p); await p.ctx.close();
+});
+
+/* ---------- execução ---------- */
+(async () => {
+  const srv = await serve();
+  BASE = `http://127.0.0.1:${srv.address().port}`;
+  browser = await chromium.launch();
+  const only = process.argv[2];
+  let fail = 0;
+  for (const t of T) {
+    if (only && !t.name.includes(only)) continue;
+    const t0 = Date.now();
+    try { await t.fn(); console.log(`✔ ${t.name} (${Date.now() - t0} ms)`); }
+    catch (e) { fail++; console.log(`✘ ${t.name}\n   ${String(e.message).split('\n').slice(0, 4).join('\n   ')}`); }
+  }
+  await browser.close(); srv.close();
+  console.log(fail ? `\n${fail} teste(s) falharam` : '\nTodos os testes passaram');
+  process.exit(fail ? 1 : 0);
+})();

@@ -963,3 +963,4 @@ dialog.welcome { max-height: calc(100dvh - 32px); }
 .c-txt .card-meta > span + span::before { content: '·'; margin-right: 8px; color: var(--muted); }
 .c-txt .card-meta { gap: 2px 8px; }
 #cards { margin-bottom: 22px; }
+.warn-text { color: var(--warn); }

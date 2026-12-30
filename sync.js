@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=35';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=36';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -125,16 +125,42 @@ let app = null;          // { getState, setState, onStatus }
 let busy = false, again = false, timer = null;
 export let user = null;
 
+/* ---------- Leitura em páginas e envio em lotes ----------
+ * O servidor pode limitar quantas linhas devolve por pedido. Sem paginação, os dados mais antigos
+ * não chegariam a um aparelho novo. Cada tabela é lida em páginas de PAGE linhas, em ordem de id.
+ * Se uma página vier menor que PAGE mas com tamanho "redondo" (múltiplo de 50), pode ser um limite
+ * do servidor menor que PAGE: nesse caso pede mais uma página para confirmar que acabou.
+ * Se qualquer página falhar, a leitura inteira falha e nada no aparelho é alterado. */
+const PAGE = 1000, UP_CHUNK = 500, DEL_CHUNK = 100;
+async function selectAll(c, name) {
+  const rows = [];
+  for (let from = 0; ;) {
+    const { data, error } = await c.from(name).select('*').order('id', { ascending: true }).range(from, from + PAGE - 1);
+    if (error) return { data: null, error };
+    const n = data?.length || 0;
+    rows.push(...(data || []));
+    if (n === 0 || (n < PAGE && n % 50 !== 0)) break;
+    from += n;
+    if (from > 5e6) throw new Error('Leitura muito grande interrompida');
+  }
+  return { data: rows, error: null };
+}
+const chunks = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+
 const empty = () => Object.fromEntries(Object.keys(TABLES).map(k => [k, []]));
 const readSnap = () => { try { return JSON.parse(localStorage.getItem(SNAP_KEY)); } catch { return null; } };
-const writeSnap = s => localStorage.setItem(SNAP_KEY, JSON.stringify(s));
+const writeSnap = s => {
+  const v = JSON.stringify(s);
+  try { localStorage.setItem(SNAP_KEY, v); }
+  catch (e) { if (!app?.freeSpace?.()) throw e; localStorage.setItem(SNAP_KEY, v); }
+};
 const clone = s => JSON.parse(JSON.stringify(s));
 
 function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=35');
+    const { createClient } = await import('./vendor/neon.js?v=36');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -259,22 +285,28 @@ async function push() {
       throw error;
     };
     for (const key of DELETE_ORDER) if (dels[key].length) {
-      const { error } = await c.from(TABLES[key].name).delete().in('id', dels[key]);
-      handle(key, error);
+      for (const ids of chunks(dels[key], DEL_CHUNK)) {
+        const { error } = await c.from(TABLES[key].name).delete().in('id', ids);
+        handle(key, error);
+        if (skipped.has(key)) break;
+      }
     }
     for (const key of UPSERT_ORDER) if (ups[key].length && !skipped.has(key)) {
-      let rows = ups[key].map(TABLES[key].toRow);
-      if (key === 'items') rows = rows.map(stripMissing);
-      let { error } = await c.from(TABLES[key].name).upsert(rows);
-      while (error && key === 'items') {
-        // coluna nova ainda não criada no banco: envia sem ela
-        const col = OPT_COLS.find(k => !missingCols.has(k) && new RegExp(`\\b${k}\\b`).test(error.message || ''));
-        if (!col) break;
-        missingCols.add(col);
-        rows = rows.map(stripMissing);
+      let error = null;
+      for (const part of chunks(ups[key].map(TABLES[key].toRow), UP_CHUNK)) {
+        let rows = key === 'items' ? part.map(stripMissing) : part;
         ({ error } = await c.from(TABLES[key].name).upsert(rows));
+        while (error && key === 'items') {
+          // coluna nova ainda não criada no banco: envia sem ela
+          const col = OPT_COLS.find(k => !missingCols.has(k) && new RegExp(`\\b${k}\\b`).test(error.message || ''));
+          if (!col) break;
+          missingCols.add(col);
+          rows = rows.map(stripMissing);
+          ({ error } = await c.from(TABLES[key].name).upsert(rows));
+        }
+        handle(key, error);
+        if (skipped.has(key)) break;
       }
-      handle(key, error);
       if (key === 'items' && !error) {
         localStorage.removeItem(MIN_PENDING);
         if (missingCols.size) localStorage.setItem(COLS_PENDING, JSON.stringify([...missingCols]));
@@ -308,7 +340,7 @@ export async function pull() {
     const missing = new Set();
     let colFix = null; // colunas cujo valor do aparelho deve ser mantido
     for (const key of UPSERT_ORDER) {
-      const { data, error } = await c.from(TABLES[key].name).select('*');
+      const { data, error } = await selectAll(c, TABLES[key].name);
       if (error && TABLES[key].optional && isMissing(error)) { missing.add(key); continue; }
       if (error) throw error;
       remote[key] = data.map(TABLES[key].fromRow);
@@ -347,8 +379,10 @@ export async function pull() {
         return o;
       }) };
     }
-    writeSnap(remote);
+    // primeiro grava os dados no aparelho; só depois a cópia de comparação. Se faltar espaço para os
+    // dados, a cópia antiga continua valendo e nenhuma exclusão indevida é enviada depois.
     app.setState(next);
+    writeSnap(remote);
     status('ok');
   } catch (e) {
     status('error', errMsg(e));
