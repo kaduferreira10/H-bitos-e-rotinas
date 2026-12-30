@@ -521,6 +521,7 @@ export function openRevisao(ws = weekStart()) {
     ${semanaResumo(s)}
     ${s.tarefas.length ? `<p class="muted small">${s.ligadas} de ${s.tarefas.length} tarefas concluídas estavam ligadas às suas metas.</p>` : ''}
     ${s.paradas.length ? `<p class="muted small">⏸️ Sem avanço há ${STALE_DAYS}+ dias: ${s.paradas.map(o => esc(o.titulo)).join(', ')}.</p>` : ''}
+    ${C.revisaoExtra?.(ws) || ''}
     <form class="v-form">${REVISAO.map(([k, q]) => `<label>${q}<textarea name="${k}" rows="2">${esc(cur?.respostas?.[k] || '')}</textarea></label>`).join('')}
       <div class="actions"><span class="grow"></span><button class="btn primary">Salvar revisão</button></div></form>`);
   bindClose(d);
@@ -539,6 +540,7 @@ function revisaoHtml() {
   return `<div class="panel"><div class="v-sec-h"><h2>Esta semana</h2><small class="muted">${semanaLabel(ws)}</small></div>${semanaResumo(s)}
       <button type="button" class="btn ${cur ? '' : 'primary'} block" data-rev="${ws}">${cur ? '✎ Ver ou editar a revisão' : '📝 Fazer a revisão da semana'}</button>
       <p class="muted small">7 perguntas para olhar a semana com calma. Leva uns 5 minutos.</p></div>
+    ${C.revisaoExtra?.(ws) ? `<div class="panel">${C.revisaoExtra(ws)}</div>` : ''}
     ${past.length ? `<h3 class="section-title">Revisões anteriores</h3><div class="list">${past.map(r => `<details class="panel rev-old"><summary><b>${semanaLabel(r.semana)}</b></summary>
       ${REVISAO.filter(([k]) => r.respostas[k]).map(([k, q]) => `<p><small class="muted">${q}</small><br>${esc(r.respostas[k])}</p>`).join('')}
       <button type="button" class="linkish" data-rev="${r.semana}">Editar</button></details>`).join('')}</div>` : ''}`;

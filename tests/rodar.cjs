@@ -762,6 +762,96 @@ test('VIRADA: saídas e rotina sobem para a nuvem depois do SQL e chegam no apar
   noErrors(b); await b.ctx.close();
 });
 
+// datas no fuso do navegador (mesmo do Node aqui): segunda-feira da semana atual
+const segunda = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+function estadoEvolucao() {
+  const st = baseState(), seg = segunda();
+  st.items[1].createdAt = now - 40 * D;
+  const at = (t, h = 19) => { const d = new Date(t); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  st.logs = [st.logs[0],
+    { id: 'a1', itemId: 'b', ts: Math.min(now - 60000, at(now, 0) + 60000), qty: 1, cost: 30, note: '' },   // esta semana
+    { id: 'p1', itemId: 'b', ts: at(seg - 2 * D), qty: 1, cost: 60, note: '' },                              // semana passada
+    { id: 'p2', itemId: 'b', ts: at(seg - 3 * D), qty: 1, cost: 40, note: '' }];
+  st.virEpisodios = [
+    { id: 'e1', registroId: 'a1', itemId: 'b', doses: 2, bebida: 'cerveja', planejado: false, local: 'casa', companhia: 'sozinho', gatilhos: ['g-estresse'], createdAt: now },
+    { id: 'e2', registroId: 'p1', itemId: 'b', doses: 3, bebida: 'cerveja', planejado: true, local: 'bar', companhia: 'amigos', gatilhos: [], createdAt: now },
+    { id: 'e3', registroId: 'p2', itemId: 'b', doses: 2, bebida: 'vinho', planejado: false, local: 'bar', companhia: 'amigos', gatilhos: [], createdAt: now }];
+  // vontades nas 4 últimas sextas às 18h, com estresse, que terminaram em consumo
+  const sexta = (() => { const d = new Date(now); d.setHours(18, 0, 0, 0); while (d.getDay() !== 5 || d.getTime() > now) d.setDate(d.getDate() - 1); return d.getTime(); })();
+  st.virVontades = [0, 1, 2, 3].map(i => ({ id: 'v' + i, itemId: 'b', ts: sexta - i * 7 * D, intensidade: 7, gatilhos: ['g-estresse'], local: null, companhia: null, humor: null,
+    estrategia: null, duracaoMin: null, resultado: 'bebi', resolvidoEm: sexta - i * 7 * D, registroId: null, nota: null }));
+  return st;
+}
+
+test('VIRADA: esta semana × anterior, relatório de 8 semanas e maior sequência', async () => {
+  const st0 = estadoEvolucao();
+  const p = await open({ local: st0, extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  const box = p.locator('#virada .panel', { hasText: 'Esta semana' });
+  const t = (await box.innerText()).replace(/\s+/g, ' ');
+  const diasTot = Math.round((new Date(now).setHours(0, 0, 0, 0) + D - segunda()) / D);
+  assert.match(t, new RegExp(`${diasTot - 1}/${diasTot} dias sem beber`), t);
+  assert.match(t, /2 doses ▼ 3/, 'compara com as 5 doses da semana passada');
+  assert.match(t, /R\$\s?30,00 gasto ▼ R\$\s?70,00/);
+  assert.match(t, /3 doses a menos que na semana anterior/);
+  assert.ok(await box.locator('.vr-d.bom').count() >= 2, 'menos doses e menos gasto = verde');
+  await p.click('#virada [data-vr-rel]');
+  const rel = top(p);
+  assert.equal(await rel.locator('.vr-chart > div').count(), 8);
+  assert.deepEqual(await rel.locator('.vr-chart small').evaluateAll(x => x.slice(-2).map(e => e.textContent)), ['5', '2']);
+  // maior sequência: do card criado (40 dias atrás) até o primeiro registro
+  const dias = [...new Set(st0.logs.filter(l => l.itemId === 'b').map(l => new Date(l.ts).setHours(0, 0, 0, 0)))].sort((x, y) => x - y);
+  let best = Math.round((dias[0] - new Date(st0.items[1].createdAt).setHours(0, 0, 0, 0)) / D);
+  for (let i = 1; i < dias.length; i++) best = Math.max(best, Math.round((dias[i] - dias[i - 1]) / D) - 1);
+  assert.match((await rel.locator('.vr-stats2').innerText()).replace(/\s+/g, ' '), new RegExp(`0 dias sem, agora ${best} maior sequência`));
+  // semana passada
+  await rel.locator('[data-w="1"]').click();
+  const t2 = (await rel.innerText()).replace(/\s+/g, ' ');
+  assert.match(t2, /Semana passada/);
+  assert.match(t2, /5 doses/);
+  assert.equal(await rel.locator('[data-w="-1"]').isDisabled(), false);
+  await rel.locator('[data-w="-1"]').click();
+  assert.equal(await rel.locator('[data-w="-1"]').isDisabled(), true, 'não vai para o futuro');
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: padrões mostram dia, horário, lugar e o gatilho que mais termina em consumo', async () => {
+  const p = await open({ local: estadoEvolucao(), extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-rel]');
+  const t = (await top(p).innerText()).replace(/\s+/g, ' ');
+  assert.match(t, /Dias da semana Sexta [56]/, 'as sextas vêm primeiro');
+  assert.match(t, /Horário Fim de tarde \(17–20h\) 6/, '4 vontades às 18h e 2 consumos às 19h');
+  assert.match(t, /Onde bebeu 🍻 Bar 2 🏠 Casa 1/);
+  assert.match(t, /Com quem Amigos 2 Sozinho 1/);
+  assert.match(t, /Gatilhos que mais terminam em consumo 😰 Estresse 4\/4/);
+  assert.match(t, /1 de 3 consumos foram planejados/);
+  // observação na semana: sexta concentra
+  await top(p).locator('[data-x]').first().click();
+  assert.match(await p.textContent('#virada .vr-obs'), /Sexta concentra/);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: relatório entra na revisão da semana; desligado, a revisão fica como antes', async () => {
+  const p = await open({ local: estadoEvolucao() });
+  await view(p, 'eu'); await p.click('#eu-seg [data-eu=revisao]');
+  const antes = await p.innerHTML('#eu-rev');
+  assert.doesNotMatch(antes, /Virada/);
+  await p.click('#eu-rev [data-rev]');
+  assert.doesNotMatch(await top(p).textContent(), /Virada/);
+  await top(p).locator('[data-x]').first().click();
+  await view(p, 'ajustes'); await p.check('#virada-toggle');
+  await view(p, 'eu');
+  assert.match(await p.textContent('#eu-rev'), /Virada nesta semana.*dias sem beber.*3 doses a menos/s);
+  await p.click('#eu-rev [data-rev]');
+  assert.match(await top(p).textContent(), /Virada nesta semana.*2\s*doses/s);
+  await top(p).locator('[data-x]').first().click();
+  await view(p, 'ajustes'); await p.uncheck('#virada-toggle');
+  await view(p, 'eu');
+  assert.equal(await p.innerHTML('#eu-rev'), antes, 'desligado de novo, a revisão volta a ser igual');
+  noErrors(p); await p.ctx.close();
+});
+
 test('PWA: abre sem internet depois da primeira visita', async () => {
   const p = await open({ local: baseState(), sw: true });
   await p.evaluate(() => navigator.serviceWorker.ready);

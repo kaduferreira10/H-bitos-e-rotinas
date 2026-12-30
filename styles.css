@@ -1088,3 +1088,24 @@ body.cards-sem #virada-sem:not([hidden]) { display: block; }
 .vr-check { display: flex; align-items: center; gap: 8px; }
 .vr-check input { width: 20px; height: 20px; accent-color: var(--primary); }
 #virada-hoje > .panel + .panel { margin-top: 12px; }
+/* v0.35: VIRADA, evolução */
+.vr-stats { grid-template-columns: repeat(2, 1fr); }
+.vr-stats div { position: relative; }
+.vr-stats2 { grid-template-columns: repeat(2, 1fr); }
+.vr-d { font-size: 11.5px; font-weight: 600; }
+.vr-d.bom { color: var(--ok); }
+.vr-d.ruim { color: var(--muted); }
+.vr-li { margin: 6px 0; font-size: 14px; }
+.vr-obs { margin: 10px 0 0; padding: 10px 12px 10px 28px; border-radius: 14px; background: color-mix(in srgb, var(--primary) 9%, transparent); display: grid; gap: 6px; font-size: 14px; }
+.vr-chart { display: grid; grid-template-columns: repeat(8, 1fr); align-items: end; gap: 6px; height: 110px; margin: 8px 0 2px; }
+.vr-chart div { height: 100%; display: grid; grid-template-rows: 1fr auto; gap: 4px; text-align: center; }
+.vr-chart i { align-self: end; height: var(--h); min-height: 3px; border-radius: 6px 6px 2px 2px; background: var(--primary); }
+.vr-chart i.semn { background: color-mix(in srgb, var(--primary) 40%, transparent); }
+.vr-chart div:last-child i { background: linear-gradient(var(--primary), color-mix(in srgb, var(--primary) 60%, transparent)); outline: 2px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: 1px; }
+.vr-chart small { font-size: 11px; color: var(--muted); }
+.vr-semnav { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; text-align: center; gap: 8px; }
+.vr-semnav .btn { height: 40px; padding: 0; font-size: 20px; }
+.vr-semnav .btn[disabled] { opacity: .35; }
+.vr-c { text-align: center; margin: 0; }
+.vr-rev h3 { margin: 0 0 8px; font-size: 16px; }
+.vr-sheet .v-lbl { display: block; margin: 12px 0 2px; }

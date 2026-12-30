@@ -26,7 +26,7 @@
  * O registro continua sendo a fonte dos "dias sem", gastos, desafios e metas. Registros antigos
  * (sem episódio) aparecem no histórico e podem ganhar detalhes; seus gatilhos vêm da nota.
  */
-import { ui } from './vida.js?v=39';
+import { ui } from './vida.js?v=40';
 const { $, $$, esc, sheet, closeBtn, bindClose, chipSel, bindChips, chipVal } = ui;
 
 const KEY = 'habitos-rotinas:virada';            // '1' ligado (preferência deste aparelho)
@@ -340,6 +340,141 @@ function topGatilhos(it, dias = 30) {
   return [...n].filter(([id]) => gat(id)).sort((a, b) => b[1] - a[1]).slice(0, 5);
 }
 
+/* ================= Evolução e padrões ================= */
+const ymdParse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+const semanaIni = (t = Date.now()) => { const d = new Date(dayStart(t)); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+const semanaTxt = from => { const o = { day: 'numeric', month: 'short' }, f = t => new Date(t).toLocaleDateString('pt-BR', o).replace('.', ''); return `${f(from)} – ${f(from + 6 * DAY)}`; };
+const dosesLog = l => { const e = epOf(l.id); return e && e.doses != null ? +e.doses : null; };
+/** Números de um período [from, to): o mesmo cálculo serve para a semana, para o relatório e para a revisão. */
+function periodo(it, from, to) {
+  const inP = t => t >= from && t < to;
+  const logs = logsOf(it).filter(l => inP(l.ts));
+  const vs = S().virVontades.filter(v => v.itemId === it.id && inP(v.ts));
+  const fim = Math.min(to, dayStart() + DAY), ini = Math.max(from, dayStart(it.createdAt || from));
+  const diasTot = Math.max(0, Math.round((fim - ini) / DAY));
+  const diasBebeu = new Set(logs.map(l => dayStart(l.ts))).size;
+  const ds = logs.map(dosesLog);
+  const bars = S().virBar.filter(b => b.itemId === it.id && b.fim && inP(b.inicio));
+  return {
+    ocasioes: logs.length, doses: ds.reduce((n, x) => n + (x || 0), 0), semDose: ds.filter(x => x == null).length,
+    gasto: logs.reduce((n, l) => n + (+l.cost || 0), 0), diasTot, diasSem: Math.max(0, diasTot - diasBebeu),
+    vont: vs.length, venc: vs.filter(v => v.resultado === 'resisti').length, menos: vs.filter(v => v.resultado === 'reduzi').length,
+    intens: vs.length ? vs.reduce((n, v) => n + v.intensidade, 0) / vs.length : null,
+    duracao: (x => x.length ? x.reduce((n, v) => n + v.duracaoMin, 0) / x.length : null)(vs.filter(v => v.duracaoMin)),
+    bares: bars.length, baresOk: bars.filter(b => b.resultado === 'dentro').length, logs, vs,
+  };
+}
+const FAIXAS = [['madrugada', 'Madrugada (0–6h)', 0, 6], ['manha', 'Manhã (6–12h)', 6, 12], ['tarde', 'Tarde (12–17h)', 12, 17], ['fim', 'Fim de tarde (17–20h)', 17, 20], ['noite', 'Noite (20–24h)', 20, 24]];
+const faixaDe = t => { const h = new Date(t).getHours(); return FAIXAS.find(f => h >= f[2] && h < f[3])[0]; };
+const conta = (arr, key) => { const m = new Map(); arr.forEach(x => { const k = key(x); if (k != null) m.set(k, (m.get(k) || 0) + 1); }); return [...m].sort((a, b) => b[1] - a[1]); };
+/** Padrões dos últimos N dias: quando, onde, com quem e o que mais leva ao consumo. */
+function padroes(it, dias = 90) {
+  const from = dayStart() - (dias - 1) * DAY, p = periodo(it, from, Date.now() + 1);
+  const ids = new Set(p.logs.map(l => l.id));
+  // cada momento conta uma vez: a vontade que virou um consumo já contado não entra de novo
+  const eventos = [...p.logs.map(l => l.ts), ...p.vs.filter(v => !(v.registroId && ids.has(v.registroId))).map(v => v.ts)];
+  const eps = p.logs.map(l => epOf(l.id)).filter(Boolean);
+  // gatilho que mais termina em consumo (vontades resolvidas)
+  const porGat = new Map();
+  p.vs.filter(v => v.resultado).forEach(v => (v.gatilhos || []).forEach(g => { const x = porGat.get(g) || { n: 0, bebeu: 0 }; x.n++; if (v.resultado !== 'resisti') x.bebeu++; porGat.set(g, x); }));
+  const gatRisco = [...porGat].filter(([g, x]) => gat(g) && x.n >= 3).sort((a, b) => b[1].bebeu / b[1].n - a[1].bebeu / a[1].n || b[1].n - a[1].n);
+  const plan = eps.filter(e => e.planejado != null);
+  // rotina pós-trabalho × consumo nos dias dela
+  const r = rotina(); let rot = null;
+  if (r) {
+    const feitos = { n: 0, bebeu: 0 }, nao = { n: 0, bebeu: 0 }, bebeuDia = new Set(p.logs.map(l => ymdL(l.ts)));
+    for (let i = 1; i <= dias; i++) {
+      const t = Date.now() - i * DAY; if (r.createdAt && dayStart(t) < dayStart(r.createdAt)) break;
+      if (!r.dias.includes(new Date(t).getDay())) continue;
+      const g = rotinaFeitos(r, ymdL(t)).length >= r.passos.length ? feitos : nao; g.n++; if (bebeuDia.has(ymdL(t))) g.bebeu++;
+    }
+    rot = { feitos, nao };
+  }
+  return { dias, p, eventos, semana: conta(eventos, t => new Date(t).getDay()), faixa: conta(eventos, faixaDe),
+    local: conta(eps, e => e.local || null), comp: conta(eps, e => e.companhia || null), gatRisco, plan: { n: plan.length, sim: plan.filter(e => e.planejado).length }, rot };
+}
+/** Até 3 observações simples, sempre no tom de "o que dá para fazer", nunca de culpa. */
+function observacoes(it, a, b) {
+  const out = [], pd = padroes(it, 30);
+  if (a.doses || b.doses) {
+    if (a.doses < b.doses) out.push(`📉 ${num(b.doses - a.doses)} ${b.doses - a.doses === 1 ? 'dose' : 'doses'} a menos que na semana anterior.`);
+    else if (a.doses > b.doses) out.push(`Esta semana teve ${num(a.doses - b.doses)} ${a.doses - b.doses === 1 ? 'dose' : 'doses'} a mais. Olhe para os dias em que aconteceu, sem se culpar.`);
+  }
+  const best = S().virEstrategias.map(e => [e, estStats(e.id)]).filter(([, st]) => st.n >= 2 && st.ok / st.n >= 0.6).sort((x, y) => y[1].ok / y[1].n - x[1].ok / x[1].n)[0];
+  if (best) out.push(`💡 “${esc(best[0].titulo)}” funcionou em ${best[1].ok} de ${best[1].n} vontades. Vale ter à mão.`);
+  const [d0] = pd.semana; if (d0 && d0[1] >= 3 && d0[1] / pd.eventos.length >= 0.3) out.push(`📅 ${C.WEEKDAY_NAMES[d0[0]][0].toUpperCase() + C.WEEKDAY_NAMES[d0[0]].slice(1)} concentra suas vontades e consumos. Planeje algo para esse dia.`);
+  const [f0] = pd.faixa; if (out.length < 3 && f0 && f0[1] >= 3 && f0[1] / pd.eventos.length >= 0.4) out.push(`🕔 O horário de mais risco é ${label(FAIXAS.map(f => [f[0], f[1]]), f0[0]).toLowerCase()}.${f0[0] === 'fim' && !rotina() ? ' Uma rotina pós-trabalho pode ajudar.' : ''}`);
+  const g0 = pd.gatRisco[0]; if (out.length < 3 && g0 && g0[1].bebeu / g0[1].n >= 0.5) out.push(`⚠️ Quando o gatilho é ${gat(g0[0]).emoji} ${esc(gat(g0[0]).nome)}, a vontade termina em consumo ${g0[1].bebeu} de ${g0[1].n} vezes.`);
+  return out.slice(0, 3);
+}
+const seta = (x, y, menorMelhor, fmt = num) => (x === y ? '' : `<small class="vr-d ${(x < y) === menorMelhor ? 'bom' : 'ruim'}">${x > y ? '▲' : '▼'} ${fmt(Math.abs(x - y))}</small>`);
+/** O resumo da semana: aparece no relatório e na revisão semanal do "Eu". */
+function semanaBloco(it, from) {
+  const a = periodo(it, from, from + 7 * DAY), b = periodo(it, from - 7 * DAY, from), money = C.impactOf(it) === 'dinheiro', obs = observacoes(it, a, b);
+  const r = rotina(), rq = r ? (() => { let f = 0, t = 0; for (let i = 0; i < 7; i++) { const d = from + i * DAY; if (d > Date.now() || !r.dias.includes(new Date(d).getDay()) || (r.createdAt && d + DAY <= dayStart(r.createdAt))) continue; t++; if (rotinaFeitos(r, ymdL(d)).length >= r.passos.length) f++; } return { f, t }; })() : null;
+  return `<div class="v-stats vr-stats">
+      <div><b>${a.diasSem}<span class="muted">/${a.diasTot}</span></b><small>dias sem beber</small>${a.diasTot === b.diasTot ? seta(a.diasSem, b.diasSem, false) : ''}</div>
+      <div><b>${num(a.doses)}</b><small>doses${a.semDose ? ` (+${a.semDose} sem nº)` : ''}</small>${seta(a.doses, b.doses, true)}</div>
+      <div><b>${a.venc}${a.vont ? `<span class="muted">/${a.vont}</span>` : ''}</b><small>vontades que passaram</small></div>
+      <div><b>${money ? brl(a.gasto) : a.ocasioes}</b><small>${money ? 'gasto' : a.ocasioes === 1 ? 'vez que bebeu' : 'vezes que bebeu'}</small>${money ? seta(a.gasto, b.gasto, true, brl) : seta(a.ocasioes, b.ocasioes, true)}</div>
+    </div>
+    ${[a.bares ? `🍻 ${a.baresOk} de ${a.bares} ${a.bares === 1 ? 'saída' : 'saídas'} no combinado` : '', rq && rq.t ? `🌅 rotina completa em ${rq.f} de ${rq.t} ${rq.t === 1 ? 'dia' : 'dias'}` : '',
+      a.intens != null ? `🌊 intensidade média ${num(a.intens)}/10` : '', a.duracao ? `⏱️ a onda durou ${Math.round(a.duracao)} min em média` : ''].filter(Boolean).map(x => `<p class="vr-li">${x}</p>`).join('')}
+    ${obs.length ? `<ul class="vr-obs">${obs.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}`;
+}
+/** Seção do Virada na revisão semanal (vazia se o módulo estiver desligado ou sem hábito). */
+export function revisaoHtml(ws) {
+  if (!C || !isOn()) return '';
+  const it = card(); if (!it) return '';
+  const from = semanaIni(ymdParse(ws));
+  return `<div class="vr-rev"><h3>🔄 Virada nesta semana</h3>${semanaBloco(it, from)}</div>`;
+}
+function oitoSemanas(it) {
+  const ini = semanaIni(), ws = Array.from({ length: 8 }, (_, i) => ini - (7 - i) * 7 * DAY).map(f => ({ f, p: periodo(it, f, f + 7 * DAY) }));
+  const max = Math.max(1, ...ws.map(w => w.p.doses || w.p.ocasioes));
+  return `<div class="vr-chart" role="img" aria-label="Doses por semana nas últimas 8 semanas">${ws.map(w => { const v = w.p.doses || 0, o = w.p.ocasioes;
+    return `<div title="${semanaTxt(w.f)}: ${num(v)} doses, ${w.p.diasSem} dias sem"><i style="--h:${Math.round((v || (o ? 0.4 : 0)) / max * 100)}%" class="${!v && o ? 'semn' : ''}"></i><small>${!v && o ? `${o}×` : num(v)}</small></div>`; }).join('')}</div>
+    <p class="muted small">Doses por semana, das últimas 8 (a última é a atual). “2×” = bebeu 2 vezes sem anotar as doses.</p>`;
+}
+/** Maior número de dias seguidos sem registro, desde que o card existe (inclui a sequência atual). */
+function maiorSequencia(it) {
+  const days = [...new Set(logsOf(it).map(l => dayStart(l.ts)))].sort((x, y) => x - y);
+  if (!days.length) return C.streak(it);
+  let best = Math.max(0, Math.round((days[0] - dayStart(it.createdAt || days[0])) / DAY));
+  for (let i = 1; i < days.length; i++) best = Math.max(best, Math.round((days[i] - days[i - 1]) / DAY) - 1);
+  return Math.max(best, C.streak(it));
+}
+const barras = (lista, fmt) => { const max = lista[0]?.[1] || 1; return lista.slice(0, 5).map(([k, n]) => `<div class="vr-bar"><span>${fmt(k)}</span><i style="--w:${Math.round(n / max * 100)}%"></i><b>${n}</b></div>`).join(''); };
+let relSemana = 0;
+function openRelatorio() {
+  const it = card(); if (!it) return;
+  const d = sheet(`<div class="dt-head"><h2>📈 Relatório</h2>${closeBtn}</div><div id="vr-rel"></div>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  const draw = () => {
+    const from = semanaIni() - relSemana * 7 * DAY, pd = padroes(it, 90), D = C.WEEKDAY_NAMES;
+    $('#vr-rel', d).innerHTML = `
+      <div class="vr-semnav"><button type="button" class="btn" data-w="1" aria-label="Semana anterior">‹</button>
+        <b>${relSemana === 0 ? 'Esta semana' : relSemana === 1 ? 'Semana passada' : semanaTxt(from)}</b>
+        <button type="button" class="btn" data-w="-1" aria-label="Próxima semana" ${relSemana ? '' : 'disabled'}>›</button></div>
+      <p class="muted small vr-c">${semanaTxt(from)} · comparado com a semana anterior</p>
+      ${semanaBloco(it, from)}
+      <h3>Últimas 8 semanas</h3>${oitoSemanas(it)}
+      <div class="v-stats vr-stats2"><div><b>${C.streak(it)}</b><small>dias sem, agora</small></div><div><b>${maiorSequencia(it)}</b><small>maior sequência</small></div></div>
+      <h3>Padrões · 90 dias</h3>
+      ${pd.eventos.length < 3 ? '<p class="muted small">Ainda há poucos registros. Com algumas semanas de uso, os padrões aparecem aqui.</p>' : `
+        <p class="v-lbl">Dias da semana</p>${barras(pd.semana, k => D[k][0].toUpperCase() + D[k].slice(1))}
+        <p class="v-lbl">Horário</p>${barras(pd.faixa, k => label(FAIXAS.map(f => [f[0], f[1]]), k))}
+        ${pd.local.length ? `<p class="v-lbl">Onde bebeu</p>${barras(pd.local, k => label(LOCAIS, k))}` : ''}
+        ${pd.comp.length ? `<p class="v-lbl">Com quem</p>${barras(pd.comp, k => label(COMPANHIAS, k))}` : ''}
+        ${pd.gatRisco.length ? `<p class="v-lbl">Gatilhos que mais terminam em consumo</p>${pd.gatRisco.slice(0, 4).map(([g, x]) => `<div class="vr-bar"><span>${gat(g).emoji} ${esc(gat(g).nome)}</span><i style="--w:${Math.round(x.bebeu / x.n * 100)}%"></i><b>${x.bebeu}/${x.n}</b></div>`).join('')}` : ''}
+        ${pd.plan.n >= 3 ? `<p class="vr-li">🗓️ ${pd.plan.sim} de ${pd.plan.n} consumos foram planejados.</p>` : ''}
+        ${pd.rot && pd.rot.feitos.n >= 3 && pd.rot.nao.n >= 3 ? `<p class="vr-li">🌅 Nos dias com a rotina completa, você bebeu em ${pd.rot.feitos.bebeu} de ${pd.rot.feitos.n}. Nos outros, em ${pd.rot.nao.bebeu} de ${pd.rot.nao.n}.</p>` : ''}`}
+      <p class="muted small">Contam os consumos e as vontades (sem contar duas vezes a vontade que virou consumo). Tudo é calculado no seu celular.</p>`;
+    $$('[data-w]', d).forEach(b => b.onclick = () => { relSemana = Math.max(0, relSemana + +b.dataset.w); draw(); });
+  };
+  relSemana = 0; draw();
+}
+
 /* ================= Tela ================= */
 let limite = 20;
 function renderScreen() {
@@ -380,12 +515,8 @@ function renderScreen() {
     ${barAtivo() ? barResumo(barAtivo()) : ''}
     ${pend.map(v => `<button type="button" class="panel vr-pend-row" data-vr-pend="${v.id}">${sosDe(v) ? '⏱️' : '⏳'} <span>Vontade de ${quando(v.ts)} (${v.intensidade}/10)<small>${sosDe(v) ? 'Cronômetro ligado' : 'Como terminou?'}</small></span><i>›</i></button>`).join('')}
     <div class="panel">
-      <h2>Últimos 7 dias</h2>
-      <div class="v-stats vr-stats">
-        <div><b>${w.ocasioes}</b><small>${w.ocasioes === 1 ? 'vez que bebeu' : 'vezes que bebeu'}</small></div>
-        <div><b>${num(w.doses)}</b><small>doses${w.semDose ? ` <span title="registros sem doses">(+${w.semDose} sem nº)</span>` : ''}</small></div>
-        <div><b>${w.venc}${w.vont ? `<span class="muted">/${w.vont}</span>` : ''}</b><small>vontades sem beber</small></div>
-      </div>
+      <div class="v-sec-h"><h2>Esta semana</h2><button type="button" class="linkish" data-vr-rel>Relatório</button></div>
+      ${semanaBloco(it, semanaIni())}
     </div>
     <div class="panel">
       <div class="v-sec-h"><h2>Gatilhos · 30 dias</h2><button type="button" class="linkish" data-vr-gats>Gerenciar</button></div>
@@ -405,6 +536,7 @@ function renderScreen() {
   $('[data-vr-vontade]', box).onclick = () => openVontade();
   $('[data-vr-consumo]', box).onclick = () => openConsumo();
   $('[data-vr-gats]', box).onclick = openGatilhos;
+  $('[data-vr-rel]', box).onclick = openRelatorio;
   $('[data-vr-troca]', box).onclick = openTroca;
   $('[data-vr-mais]', box)?.addEventListener('click', () => { limite += 30; renderScreen(); });
   $$('[data-vr-pend]', box).forEach(b => b.onclick = () => openPendente(b.dataset.vrPend));

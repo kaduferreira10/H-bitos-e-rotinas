@@ -1,6 +1,6 @@
-import * as sync from './sync.js?v=39';
-import * as vida from './vida.js?v=39';
-import * as virada from './virada.js?v=39';
+import * as sync from './sync.js?v=40';
+import * as vida from './vida.js?v=40';
+import * as virada from './virada.js?v=40';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -2466,6 +2466,7 @@ virada.init({
 vida.init({
   st: () => state, save, render, toast, uid, go, celebrate, quickLog, streak, cardColor, setCheckin, todayCheckin, MOODS,
   chStatus, chTitle, renderReflections, allowWipe: () => sync.allowWipe(), renderEconomia: () => { renderForecast(); renderStats(); },
+  revisaoExtra: ws => virada.revisaoHtml(ws), // VIRADA: relatório da semana (vazio se o módulo estiver desligado)
 });
 (async () => {
   go('hoje');
