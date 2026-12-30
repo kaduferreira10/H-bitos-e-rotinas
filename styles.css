@@ -1109,3 +1109,17 @@ body.cards-sem #virada-sem:not([hidden]) { display: block; }
 .vr-c { text-align: center; margin: 0; }
 .vr-rev h3 { margin: 0 0 8px; font-size: 16px; }
 .vr-sheet .v-lbl { display: block; margin: 12px 0 2px; }
+/* v0.36: VIRADA simplificado (intervalos, gatilhos e alternativas) */
+.vr-meta { margin: 10px 0 14px; font-size: 15px; }
+.vr-esc { height: 120px; }
+.vr-esc i { background: color-mix(in srgb, var(--ok) 55%, transparent); }
+.vr-esc i.rec { background: var(--ok); }
+.vr-esc div:last-child i, .vr-esc i.agora { background: linear-gradient(var(--primary), color-mix(in srgb, var(--primary) 55%, transparent)); outline: 2px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: 1px; }
+.vr-esc small b { color: var(--primary); }
+.vr-esc-leg { margin-top: 2px; }
+.vr-planos { display: grid; gap: 8px; margin: 6px 0 10px; }
+.vr-plano { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line, var(--surface-2)); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.vr-plano > span:first-child { display: flex; justify-content: space-between; gap: 8px; }
+.vr-plano-alt { font-size: 13.5px; color: var(--muted); }
+.vr-plano-alt em { font-style: normal; color: var(--primary); }
+.vr-troca { text-align: center; margin: -8px 0 24px; }
