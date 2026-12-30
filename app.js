@@ -1,6 +1,6 @@
-import * as sync from './sync.js?v=41';
-import * as vida from './vida.js?v=41';
-import * as virada from './virada.js?v=41';
+import * as sync from './sync.js?v=42';
+import * as vida from './vida.js?v=42';
+import * as virada from './virada.js?v=42';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';

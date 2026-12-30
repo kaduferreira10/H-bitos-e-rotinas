@@ -611,6 +611,26 @@ test('VIRADA: seção na revisão da semana; desligado, a revisão fica como ant
   noErrors(p); await p.ctx.close();
 });
 
+test('identidade: cada pergunta fica no seu bloco, com o título da pergunta', async () => {
+  const p = await open({ local: baseState() });
+  await view(p, 'eu');
+  await p.click('[data-inew=quem_sou]');
+  assert.match(await top(p).innerText(), /Como me defino\?/);
+  await top(p).locator('textarea').fill('Mais forte do que imagino.');
+  await top(p).locator('button.primary').click();
+  await p.click('.id-q-add[data-q="No que acredito?"]');
+  assert.match(await top(p).locator('.id-q-lbl').innerText(), /No que acredito\?/);
+  await top(p).locator('textarea').fill('Em Deus.');
+  await top(p).locator('button.primary').click();
+  const blocos = await p.locator('.id-q').evaluateAll(bs => bs.map(b => [b.querySelector('h3').textContent, b.querySelector('.id-entry span').textContent]));
+  assert.deepEqual(blocos, [['Como me defino?', 'Mais forte do que imagino.'], ['No que acredito?', 'Em Deus.']]);
+  assert.equal(await p.locator('.id-q-add[data-inew=quem_sou]').count(), 3, 'as 3 perguntas sem resposta aparecem como "＋"');
+  assert.match(await p.innerText('#eu-id, #view-eu'), /2 de 5/);
+  const st = await local(p);
+  assert.deepEqual(st.ident.filter(x => x.secao === 'quem_sou').map(x => x.pergunta), ['Como me defino?', 'No que acredito?']);
+  noErrors(p); await p.ctx.close();
+});
+
 test('PWA: abre sem internet depois da primeira visita', async () => {
   const p = await open({ local: baseState(), sw: true });
   await p.evaluate(() => navigator.serviceWorker.ready);

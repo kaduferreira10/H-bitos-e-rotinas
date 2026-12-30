@@ -1123,3 +1123,10 @@ body.cards-sem #virada-sem:not([hidden]) { display: block; }
 .vr-plano-alt { font-size: 13.5px; color: var(--muted); }
 .vr-plano-alt em { font-style: normal; color: var(--primary); }
 .vr-troca { text-align: center; margin: -8px 0 24px; }
+
+/* v0.37: identidade, uma pergunta por bloco */
+.id-q { display: grid; gap: 6px; margin-top: 12px; }
+.id-q h3 { margin: 0; font-size: 13.5px; font-weight: 650; color: var(--primary); }
+.id-q-falta { display: grid; gap: 6px; margin: 14px 0 8px; }
+.id-q-add { text-align: left; background: none; border: 1.5px dashed color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 12px; padding: 9px 12px; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.id-q-lbl > span { font-weight: 650; font-size: 16px; color: var(--text); }

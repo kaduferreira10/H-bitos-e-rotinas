@@ -419,17 +419,16 @@ function openIdent(secao, id, pergunta = '') {
   const q = x?.pergunta ?? pergunta;
   const d = sheet(`<div class="dt-head"><h2>${title}</h2>${closeBtn}</div>
     <form class="v-form">
-      ${sec ? `<div class="v-qs">${sec.q.map(p => `<button type="button" class="chip ${p === q ? 'active' : ''}" data-q="${esc(p)}">${esc(p)}</button>`).join('')}</div>` : ''}
       ${isVal ? `<label>Valor<input name="t" required maxlength="40" value="${esc(x?.texto || '')}" placeholder="Ex.: Honestidade"></label>
         <label>O que ele significa para mim? <small>(opcional)</small><input name="p" maxlength="160" value="${esc(x?.pergunta || '')}" placeholder="Ex.: Dizer a verdade, mesmo quando custa"></label>`
-      : `<label><span data-qlabel>${esc(isAf ? 'Uma frase sua, para lembrar de quem você é' : q || 'Escreva com suas palavras')}</span><textarea name="t" rows="${isAf ? 2 : 5}" required>${esc(x?.texto || '')}</textarea></label>`}
+      : `<label class="id-q-lbl"><span>${esc(isAf ? 'Uma frase sua, para lembrar de quem você é' : q || 'Escreva com suas palavras')}</span><textarea name="t" rows="${isAf ? 2 : 5}" required>${esc(x?.texto || '')}</textarea></label>
+        ${sec ? `<p class="muted small">${q ? 'Responda só esta pergunta. As outras ficam cada uma no seu espaço.' : 'Uma anotação livre, sem pergunta.'}</p>` : ''}`}
       <label class="v-toggle"><input type="checkbox" name="diario" ${x ? (x.diario ? 'checked' : '') : (isAf ? 'checked' : '')}> ☀️ Lembrar em Hoje</label>
       <div class="actions">${x ? '<button type="button" class="btn danger" data-del>Excluir</button>' : ''}<span class="grow"></span><button class="btn primary">Salvar</button></div>
     </form>`);
   bindClose(d);
   const f = $('form', d);
-  let chosen = q;
-  $$('[data-q]', d).forEach(b => b.onclick = () => { chosen = b.dataset.q; $$('[data-q]', d).forEach(o => o.classList.toggle('active', o === b)); $('[data-qlabel]', d).textContent = chosen; f.t.focus(); });
+  const chosen = q;
   setTimeout(() => f.t.focus(), 50);
   f.onsubmit = e => {
     e.preventDefault();
@@ -442,7 +441,7 @@ function openIdent(secao, id, pergunta = '') {
 }
 function identHtml() {
   const vals = valores(), afs = identDe('afirmacao');
-  const entry = x => `<button type="button" class="id-entry" data-iedit="${x.id}" data-sec="${x.secao}">${x.pergunta ? `<small>${esc(x.pergunta)}</small>` : ''}<span>${esc(x.texto)}</span>${x.diario ? '<i title="Aparece em Hoje">☀️</i>' : ''}</button>`;
+  const entry = x => `<button type="button" class="id-entry" data-iedit="${x.id}" data-sec="${x.secao}">${x.pergunta && x.secao === 'afirmacao' ? `<small>${esc(x.pergunta)}</small>` : ''}<span>${esc(x.texto)}</span>${x.diario ? '<i title="Aparece em Hoje">☀️</i>' : ''}</button>`;
   return `
     <div class="panel id-panel"><div class="v-sec-h"><h2>💎 Meus valores</h2><button type="button" class="linkish" data-inew="valor">＋ Valor</button></div>
       ${vals.length ? `<div class="val-chips">${vals.map(v => `<button type="button" class="val" data-iedit="${v.id}" data-sec="valor">${esc(v.texto)}</button>`).join('')}</div>`
@@ -450,8 +449,16 @@ function identHtml() {
     ${SECOES.map(s => {
       const l = identDe(s.id);
       if (!l.length) return `<button type="button" class="id-line" data-inew="${s.id}" data-q="${esc(s.q[0])}"><span>${s.e}</span><b>${s.t}</b><small>${esc(s.q[0])}</small><i>＋</i></button>`;
-      return `<div class="panel id-panel"><div class="v-sec-h"><h2>${s.e} ${s.t}</h2><button type="button" class="linkish" data-inew="${s.id}">＋ Escrever</button></div>
-        <div class="id-entries">${l.map(entry).join('')}</div></div>`;
+      // cada pergunta no seu bloco; as sem resposta ficam como "＋ pergunta"; anotações livres por último
+      const por = p => l.filter(x => (x.pergunta || '') === p);
+      const outras = [...new Set(l.map(x => x.pergunta || '').filter(p => p && !s.q.includes(p)))];
+      const bloco = p => `<div class="id-q"><h3>${esc(p)}</h3>${por(p).map(entry).join('')}</div>`;
+      const resp = s.q.filter(p => por(p).length), falta = s.q.filter(p => !por(p).length);
+      return `<div class="panel id-panel"><div class="v-sec-h"><h2>${s.e} ${s.t}</h2><small class="muted">${resp.length} de ${s.q.length}</small></div>
+        ${[...resp, ...outras].map(bloco).join('')}
+        ${por('').length ? `<div class="id-q"><h3>Anotações</h3>${por('').map(entry).join('')}</div>` : ''}
+        ${falta.length ? `<div class="id-q-falta">${falta.map(p => `<button type="button" class="id-q-add" data-inew="${s.id}" data-q="${esc(p)}">＋ ${esc(p)}</button>`).join('')}</div>` : ''}
+        <button type="button" class="linkish small" data-inew="${s.id}" data-q="">＋ Anotação livre</button></div>`;
     }).join('')}
     ${afs.length ? `<div class="panel id-panel"><div class="v-sec-h"><h2>☀️ Minhas afirmações</h2><button type="button" class="linkish" data-inew="afirmacao">＋ Frase</button></div>
       <div class="id-entries">${afs.map(entry).join('')}</div></div>`

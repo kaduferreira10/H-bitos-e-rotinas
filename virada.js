@@ -20,7 +20,7 @@
  * Dados antigos de versões anteriores (virEpisodios, virBebidas, virBar) continuam guardados e
  * sincronizados, só não aparecem mais; apagar um registro ou card ainda cuida deles.
  */
-import { ui } from './vida.js?v=41';
+import { ui } from './vida.js?v=42';
 const { $, $$, esc, sheet, closeBtn, bindClose, chipSel, bindChips, chipVal } = ui;
 
 const KEY = 'habitos-rotinas:virada';            // '1' ligado (preferência deste aparelho)
