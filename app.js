@@ -1,6 +1,6 @@
-import * as sync from './sync.js?v=37';
-import * as vida from './vida.js?v=37';
-import * as virada from './virada.js?v=37';
+import * as sync from './sync.js?v=38';
+import * as vida from './vida.js?v=38';
+import * as virada from './virada.js?v=38';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -18,8 +18,8 @@ const CORRUPT_KEY = 'habitos-rotinas:corrompido';     // cópia dos dados que n�
 const AUTO_PREFIX = 'habitos-rotinas:auto-';          // cópias automáticas diárias
 const SNAP_KEY = 'habitos-rotinas:snapshot';
 // ident, objetivos, etapas, tarefas e revisoes: identidade, metas, tarefas e revisões (vida.js)
-// virGatilhos, virVontades e virEpisodios: módulo VIRADA (virada.js)
-const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios'];
+// vir*: módulo VIRADA (virada.js)
+const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios', 'virEstrategias', 'virBebidas'];
 const emptyState = () => Object.fromEntries(STATE_KEYS.map(k => [k, []]));
 const normState = d => Object.fromEntries(STATE_KEYS.map(k => [k, Array.isArray(d?.[k]) ? d[k] : []]));
 let loadProblem = false;

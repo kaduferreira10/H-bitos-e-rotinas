@@ -14,13 +14,18 @@
  *                 humor, estrategia, duracaoMin, resultado: null|'resisti'|'reduzi'|'bebi', resolvidoEm, registroId, nota }
  * - virEpisodios  episódio de CONSUMO, sempre ligado a um registro do card (1 para 1)
  *                 { id, registroId, itemId, doses, bebida, planejado, vontadeAntes, local, companhia, gatilhos[], createdAt }
+ * - virEstrategias estratégias para atravessar a vontade { id, titulo, tipo, descricao, gatilhos[], ativo, ordem, createdAt }
+ *                 (a vontade guarda em "estrategia" o id da que foi usada; a taxa de sucesso sai daí)
+ * - virBebidas    só as bebidas personalizadas e as favoritas { id, nome, emoji, tipo, ml, teor, preco, favorita, alternativaDe, createdAt };
+ *                 o catálogo base fica no código (BEB_BASE) e uma linha com o mesmo id o sobrepõe.
  * O registro continua sendo a fonte dos "dias sem", gastos, desafios e metas. Registros antigos
  * (sem episódio) aparecem no histórico e podem ganhar detalhes; seus gatilhos vêm da nota.
  */
-import { ui } from './vida.js?v=37';
+import { ui } from './vida.js?v=38';
 const { $, $$, esc, sheet, closeBtn, bindClose, chipSel, bindChips, chipVal } = ui;
 
 const KEY = 'habitos-rotinas:virada';            // '1' ligado (preferência deste aparelho)
+const SOS_KEY = 'habitos-rotinas:virada-sos';    // cronômetro em andamento { vid, start, min } (só neste aparelho)
 const CARD_KEY = 'habitos-rotinas:virada-card';  // card acompanhado, se a pessoa escolheu um
 const DAY = 864e5;
 
@@ -70,6 +75,90 @@ const gatChips = sel => `<div class="presets left vr-gats">${gatsAtivos().map(g 
   `<button type="button" class="preset ${sel.includes(g.id) ? 'on' : ''}" data-g="${g.id}">${g.emoji} ${esc(g.nome)}</button>`).join('')}</div>`;
 const bindGatChips = root => $$('[data-g]', root).forEach(b => b.onclick = () => b.classList.toggle('on'));
 const readGats = root => $$('[data-g].on', root).map(b => b.dataset.g);
+
+/* ================= Estratégias ================= */
+const TIPOS = [['substituir', '🔁 Trocar'], ['adiar', '⏳ Adiar'], ['sair', '🚶 Sair'], ['ligar', '📞 Falar com alguém'], ['respirar', '🌬️ Respirar']];
+const tipoEmoji = t => label(TIPOS, t).split(' ')[0] || '•';
+const EST_ESPERAR = 'e-esperar-a-onda-passar';
+const EST_BASE = [
+  ['Esperar a onda passar', 'adiar', 'Ligue o cronômetro de 15 minutos. A vontade sobe, chega ao pico e desce.', []],
+  ['Respirar devagar', 'respirar', 'Inspire em 4 tempos e solte em 6. Repita por 2 minutos.', ['g-estresse', 'g-ansiedade', 'g-raiva']],
+  ['Trocar por uma bebida sem álcool', 'substituir', 'Abrir e segurar algo gelado ocupa o mesmo gesto.', ['g-social-festa', 'g-bar-restaurante', 'g-jogo-futebol', 'g-comemoracao', 'g-calor-sede', 'g-fim-do-expediente', 'g-fim-de-semana']],
+  ['Comer alguma coisa', 'substituir', 'Fome aumenta a vontade. Um lanche costuma baixar.', ['g-fim-do-expediente', 'g-cansaco']],
+  ['Dar uma volta', 'sair', 'Mude de ambiente por 10 minutos: rua, varanda, banho.', ['g-tedio', 'g-estresse', 'g-sozinho', 'g-raiva']],
+  ['Falar com alguém', 'ligar', 'Mande mensagem ou ligue para alguém de confiança. Não precisa falar da vontade.', ['g-sozinho', 'g-tristeza', 'g-ansiedade']],
+  ['Ocupar as mãos', 'substituir', 'Cozinhar, arrumar algo, um jogo rápido.', ['g-tedio', 'g-celular-redes']],
+  ['Água gelada primeiro', 'adiar', 'Beba um copo grande de água antes de decidir qualquer coisa.', ['g-calor-sede', 'g-cansaco']],
+];
+const eslug = s => 'e-' + slug(s).slice(2);
+/** Como os gatilhos: ids fixos pelo nome, para dois aparelhos não duplicarem. */
+function ensureEstrategias() {
+  if (S().virEstrategias.length) return false;
+  S().virEstrategias.push(...EST_BASE.map(([titulo, tipo, descricao, gatilhos], i) => ({ id: eslug(titulo), titulo, tipo, descricao, gatilhos, ativo: true, ordem: i, createdAt: Date.now() })));
+  return true;
+}
+const est = id => S().virEstrategias.find(e => e.id === id);
+const estsAtivas = () => S().virEstrategias.filter(e => e.ativo).sort((a, b) => a.ordem - b.ordem);
+/** Quantas vezes a estratégia foi usada numa vontade já resolvida e em quantas a vontade passou sem beber. */
+function estStats(id) {
+  const vs = S().virVontades.filter(v => v.estrategia === id && v.resultado);
+  return { n: vs.length, ok: vs.filter(v => v.resultado === 'resisti').length };
+}
+const taxa = st => st.n ? `passou ${st.ok} de ${st.n} ${st.n === 1 ? 'vez' : 'vezes'}` : '';
+/** Sugestões para uma vontade: primeiro as ligadas aos gatilhos marcados, depois as que mais funcionaram. */
+function sugestoes(v, n = 3) {
+  const gs = new Set(v.gatilhos || []);
+  return estsAtivas().filter(e => e.id !== EST_ESPERAR).map(e => {
+    const st = estStats(e.id);
+    return [e, (e.gatilhos || []).filter(g => gs.has(g)).length * 3 + (st.n ? st.ok / st.n * 2 : 0) + (e.id === v.estrategia ? 100 : 0)];
+  }).sort((a, b) => b[1] - a[1] || a[0].ordem - b[0].ordem).slice(0, n).map(([e]) => e);
+}
+const estBtn = (e, sel) => { const t = taxa(estStats(e.id));
+  return `<button type="button" class="vr-est ${e.id === sel ? 'on' : ''}" data-est="${e.id}"><b>${tipoEmoji(e.tipo)} ${esc(e.titulo)}</b>${e.descricao || t ? `<small>${esc(e.descricao || '')}${t ? ` <em>· ${t}</em>` : ''}</small>` : ''}</button>`; };
+
+/* ================= Cronômetro (SOS) ================= */
+const sos = () => { try { return JSON.parse(localStorage.getItem(SOS_KEY)) || null; } catch { return null; } };
+const sosDe = v => { const x = sos(); return x && x.vid === v.id ? x : null; };
+/** Ao resolver a vontade: guarda quanto tempo ela durou, se o cronômetro foi usado. */
+function fecharSos(v) {
+  const x = sosDe(v); if (!x) return;
+  v.duracaoMin = Math.max(1, Math.round((Date.now() - x.start) / 60000));
+  localStorage.removeItem(SOS_KEY);
+}
+
+/* ================= Bebidas ================= */
+// [id, nome, emoji, tipo, ml, teor %, alternativa de]
+const BEB_BASE = [
+  ['b-cerveja-lata', 'Cerveja (lata)', '🍺', 'alcoolica', 350, 5],
+  ['b-long-neck', 'Cerveja long neck', '🍺', 'alcoolica', 355, 5],
+  ['b-chopp', 'Chopp (copo)', '🍺', 'alcoolica', 300, 5],
+  ['b-cerveja-600', 'Cerveja 600 ml', '🍾', 'alcoolica', 600, 5],
+  ['b-vinho', 'Vinho (taça)', '🍷', 'alcoolica', 150, 12],
+  ['b-espumante', 'Espumante (taça)', '🥂', 'alcoolica', 150, 12],
+  ['b-destilado', 'Destilado (dose)', '🥃', 'alcoolica', 50, 40],
+  ['b-caipirinha', 'Caipirinha', '🍹', 'alcoolica', 250, 12],
+  ['s-cerveja-zero', 'Cerveja sem álcool', '🍺', 'sem_alcool', 350, 0, 'b-cerveja-lata'],
+  ['s-vinho-zero', 'Vinho sem álcool', '🍷', 'sem_alcool', 150, 0, 'b-vinho'],
+  ['s-tonica', 'Tônica com limão e gelo', '🍋', 'sem_alcool', 300, 0, 'b-destilado'],
+  ['s-mocktail', 'Drink sem álcool', '🍹', 'sem_alcool', 300, 0, 'b-caipirinha'],
+  ['s-kombucha', 'Kombucha', '🫖', 'sem_alcool', 300, 0, 'b-espumante'],
+  ['s-agua-gas', 'Água com gás, gelo e limão', '🫧', 'sem_alcool', 350, 0, 'b-chopp'],
+  ['s-cha-gelado', 'Chá gelado', '🧊', 'sem_alcool', 350, 0],
+  ['s-suco-gas', 'Suco com água com gás', '🧃', 'sem_alcool', 350, 0],
+  ['s-refri-zero', 'Refrigerante zero', '🥤', 'sem_alcool', 350, 0],
+  ['s-cafe-gelado', 'Café gelado', '☕', 'sem_alcool', 250, 0],
+];
+const isBase = id => BEB_BASE.some(b => b[0] === id);
+function bebidas() {
+  const rows = S().virBebidas, byId = new Map(rows.map(r => [r.id, r]));
+  const base = BEB_BASE.map(([id, nome, emoji, tipo, ml, teor, alt], ordem) => ({ id, nome, emoji, tipo, ml, teor, preco: null, favorita: false, alternativaDe: alt || null, base: true, ordem, ...(byId.get(id) || {}) }));
+  return [...base, ...rows.filter(r => !isBase(r.id)).map(r => ({ ...r, ordem: 999 }))];
+}
+const bebida = id => bebidas().find(b => b.id === id);
+const favoritas = () => bebidas().filter(b => b.tipo === 'sem_alcool' && b.favorita);
+/** Doses-padrão (14 g de álcool puro): ml × teor × 0,789 g/ml ÷ 14. Cerveja em lata ≈ 1. */
+const dosesDe = b => (b.ml && b.teor ? b.ml * b.teor / 100 * 0.789 / 14 : null);
+const brl = n => (+n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 /* ================= Card acompanhado ================= */
 export function card() {
@@ -150,7 +239,7 @@ export function render() {
         <button type="button" class="vr-entry-main" data-vr-open><span class="vr-e">🔄</span><span><b>Virada</b>
           <small>${s} ${s === 1 ? 'dia' : 'dias'} sem${w.vont ? ` · ${w.venc} de ${w.vont} ${w.vont === 1 ? 'vontade passou' : 'vontades passaram'}` : ''}</small></span></button>
         <button type="button" class="btn" data-vr-vontade>🌊 Vontade</button>
-        ${p ? `<button type="button" class="linkish vr-pend" data-vr-pend="${p.id}">⏳ Como terminou a vontade ${quandoCurto(p.ts)}?</button>` : ''}
+        ${p ? `<button type="button" class="linkish vr-pend" data-vr-pend="${p.id}">${sosDe(p) ? '⏱️ Cronômetro ligado · ver' : `⏳ Como terminou a vontade ${quandoCurto(p.ts)}?`}</button>` : ''}
       </div>`;
     }
     bindEntry(hoje);
@@ -165,7 +254,7 @@ export function render() {
 function bindEntry(root) {
   $$('[data-vr-open]', root).forEach(b => b.onclick = open);
   $('[data-vr-vontade]', root)?.addEventListener('click', () => openVontade());
-  $('[data-vr-pend]', root)?.addEventListener('click', e => openDesfecho(S().virVontades.find(v => v.id === e.currentTarget.dataset.vrPend)));
+  $('[data-vr-pend]', root)?.addEventListener('click', e => openPendente(e.currentTarget.dataset.vrPend));
 }
 
 /* ================= Números ================= */
@@ -203,7 +292,7 @@ function renderScreen() {
     $('[data-vr-new]', box).onclick = () => C.newBebida();
     return;
   }
-  if (ensureGatilhos()) C.save();
+  if (ensureGatilhos() | ensureEstrategias()) C.save();
   const s = C.streak(it), w = semana(it), last = logsOf(it).reduce((m, l) => Math.max(m, l.ts), 0);
   const top = topGatilhos(it), max = top[0]?.[1] || 1, pend = pendentes(it);
   const itens = [
@@ -220,7 +309,7 @@ function renderScreen() {
         <button type="button" class="btn" data-vr-consumo>${esc(it.emoji)} Registrar consumo</button>
       </div>
     </div>
-    ${pend.map(v => `<button type="button" class="panel vr-pend-row" data-vr-pend="${v.id}">⏳ <span>Vontade de ${quando(v.ts)} (${v.intensidade}/10)<small>Como terminou?</small></span><i>›</i></button>`).join('')}
+    ${pend.map(v => `<button type="button" class="panel vr-pend-row" data-vr-pend="${v.id}">${sosDe(v) ? '⏱️' : '⏳'} <span>Vontade de ${quando(v.ts)} (${v.intensidade}/10)<small>${sosDe(v) ? 'Cronômetro ligado' : 'Como terminou?'}</small></span><i>›</i></button>`).join('')}
     <div class="panel">
       <h2>Últimos 7 dias</h2>
       <div class="v-stats vr-stats">
@@ -234,6 +323,7 @@ function renderScreen() {
       ${top.length ? top.map(([id, n]) => { const g = gat(id); return `<div class="vr-bar"><span>${g.emoji} ${esc(g.nome)}</span><i style="--w:${Math.round(n / max * 100)}%"></i><b>${n}</b></div>`; }).join('')
         : '<p class="muted small">Marque o que puxou a vontade ou o consumo. Com o tempo, os padrões aparecem aqui.</p>'}
     </div>
+    ${ferramentas()}
     <div class="panel">
       <h2>Histórico</h2>
       ${itens.length ? `<div class="vr-list">${itens.slice(0, limite).map(row).join('')}</div>
@@ -247,15 +337,28 @@ function renderScreen() {
   $('[data-vr-gats]', box).onclick = openGatilhos;
   $('[data-vr-troca]', box).onclick = openTroca;
   $('[data-vr-mais]', box)?.addEventListener('click', () => { limite += 30; renderScreen(); });
-  $$('[data-vr-pend]', box).forEach(b => b.onclick = () => openDesfecho(S().virVontades.find(v => v.id === b.dataset.vrPend)));
+  $$('[data-vr-pend]', box).forEach(b => b.onclick = () => openPendente(b.dataset.vrPend));
+  $('[data-vr-ests]', box).onclick = openEstrategias;
+  $('[data-vr-bebs]', box).onclick = openBebidas;
   $$('[data-vr-v]', box).forEach(b => b.onclick = () => openVontade(b.dataset.vrV));
   $$('[data-vr-c]', box).forEach(b => b.onclick = () => openConsumo({ logId: b.dataset.vrC }));
+}
+function ferramentas() {
+  const usadas = S().virEstrategias.map(e => [e, estStats(e.id)]).filter(([, st]) => st.n).sort((a, b) => b[1].ok / b[1].n - a[1].ok / a[1].n || b[1].n - a[1].n).slice(0, 4);
+  const fav = favoritas();
+  return `<div class="panel">
+      <div class="v-sec-h"><h2>O que funciona</h2><button type="button" class="linkish" data-vr-ests>Estratégias</button></div>
+      ${usadas.length ? usadas.map(([e, st]) => `<div class="vr-bar"><span>${tipoEmoji(e.tipo)} ${esc(e.titulo)}</span><i style="--w:${Math.round(st.ok / st.n * 100)}%"></i><b>${st.ok}/${st.n}</b></div>`).join('')
+        + '<p class="muted small">Vezes em que a vontade passou sem beber, de todas em que você usou a estratégia.</p>'
+        : '<p class="muted small">Quando a vontade vier, escolha o que vai tentar. Aqui aparece o que funciona para você.</p>'}
+      <button type="button" class="vr-sem-link" data-vr-bebs>🥤 <span><b>Bebidas sem álcool</b>${fav.length ? ` · ${fav.map(b => esc(b.nome)).slice(0, 3).join(', ')}` : ' · escolha as suas'}</span><i>›</i></button>
+    </div>`;
 }
 function row(x) {
   if (x.k === 'v') {
     const v = x.v, g = gatTxt(v.gatilhos || []);
     return `<button type="button" class="vr-row" data-vr-v="${v.id}"><span class="vr-ic">🌊</span><span><b>Vontade ${v.intensidade}/10</b>
-      <small>${quando(v.ts)}${g ? ` · ${g}` : ''}</small></span><em class="vr-res ${v.resultado || 'pend'}">${v.resultado ? RESULTADOS[v.resultado] : '⏳ em aberto'}</em></button>`;
+      <small>${quando(v.ts)}${g ? ` · ${g}` : ''}${v.estrategia && est(v.estrategia) ? ` · ${tipoEmoji(est(v.estrategia).tipo)} ${esc(est(v.estrategia).titulo)}` : ''}${v.duracaoMin ? ` · ${v.duracaoMin} min` : ''}</small></span><em class="vr-res ${v.resultado || 'pend'}">${v.resultado ? RESULTADOS[v.resultado] : '⏳ em aberto'}</em></button>`;
   }
   const l = x.l, ep = epOf(l.id), g = gatTxt(logGatilhos(l)), it = card();
   const det = ep ? [ep.doses != null ? `${num(ep.doses)} ${+ep.doses === 1 ? 'dose' : 'doses'}` : '', label(BEBIDAS, ep.bebida).replace(/^\S+ /, '').toLowerCase()].filter(Boolean).join(' · ') : '';
@@ -273,7 +376,7 @@ function aviso() {
 /* ================= Vontade ================= */
 function openVontade(id) {
   const it = card(); if (!it) return open();
-  if (ensureGatilhos()) C.save();
+  if (ensureGatilhos() | ensureEstrategias()) C.save();
   const v = id ? S().virVontades.find(x => x.id === id) : null;
   const d = sheet(`<div class="dt-head"><h2>🌊 ${v ? 'Vontade' : 'Vontade agora'}</h2>${closeBtn}</div>
     <form class="v-form" id="vr-vf">
@@ -285,7 +388,8 @@ function openVontade(id) {
         <div><span class="v-lbl">Com quem</span>${chipSel('companhia', COMPANHIAS, v?.companhia)}</div>
         <div><span class="v-lbl">Como você está</span>${chipSel('humor', C.MOODS.slice(1).map((m, i) => [String(i + 1), m]), v?.humor ? String(v.humor) : null)}</div>
       </details>
-      ${v ? `<div><span class="v-lbl">Como terminou</span>${chipSel('resultado', [['', '⏳ Em aberto'], ...Object.entries(RESULTADOS)], v.resultado || '')}</div>
+      ${v ? `<div><span class="v-lbl">O que tentou</span>${chipSel('estrategia', [['', 'Nada'], ...S().virEstrategias.filter(e => e.ativo || e.id === v.estrategia).map(e => [e.id, `${tipoEmoji(e.tipo)} ${e.titulo}`])], v.estrategia || '')}</div>
+        <div><span class="v-lbl">Como terminou</span>${chipSel('resultado', [['', '⏳ Em aberto'], ...Object.entries(RESULTADOS)], v.resultado || '')}</div>
         <label>Quando<input type="datetime-local" name="ts" value="${toInput(v.ts)}"></label>
         <label>Nota<input name="nota" maxlength="300" value="${esc(v.nota || '')}"></label>` : ''}
       <div class="actions">${v ? '<button type="button" class="btn danger" data-del>Excluir</button>' : ''}<span class="grow"></span>
@@ -299,8 +403,8 @@ function openVontade(id) {
     const data = { intensidade: +f.intensidade.value, gatilhos: readGats(d), local: chipVal(d, 'local'), companhia: chipVal(d, 'companhia'), humor: +chipVal(d, 'humor') || null };
     if (v) {
       const res = chipVal(d, 'resultado') || null;
-      Object.assign(v, data, { ts: fromInput(f.ts.value), nota: f.nota.value.trim() || null });
-      if (res !== v.resultado) { v.resultado = res; v.resolvidoEm = res ? Date.now() : null; }
+      Object.assign(v, data, { ts: fromInput(f.ts.value), nota: f.nota.value.trim() || null, estrategia: chipVal(d, 'estrategia') || null });
+      if (res !== v.resultado) { v.resultado = res; v.resolvidoEm = res ? Date.now() : null; if (res) fecharSos(v); }
       d.close(); C.save(); C.render(); return;
     }
     const nv = { id: C.uid(), itemId: it.id, ts: Date.now(), ...data, estrategia: null, duracaoMin: null, resultado: null, resolvidoEm: null, registroId: null, nota: null };
@@ -308,21 +412,69 @@ function openVontade(id) {
     d.close(); openApoio(nv);
   };
   $('[data-del]', d)?.addEventListener('click', () => {
-    const all = S().virVontades, i = all.indexOf(v); all.splice(i, 1); d.close(); C.save(); C.render();
+    const all = S().virVontades, i = all.indexOf(v); all.splice(i, 1); if (sosDe(v)) localStorage.removeItem(SOS_KEY); d.close(); C.save(); C.render();
     C.toast('Vontade excluída', () => { S().virVontades.splice(i, 0, v); C.save(); C.render(); });
   });
 }
-/** Logo depois de registrar a vontade: uma sugestão ligada ao gatilho e a pergunta de como terminou. */
+/** Logo depois de registrar a vontade (ou ao voltar a ela): cronômetro da onda, o que tentar e como terminou. */
 function openApoio(v) {
+  if (ensureEstrategias()) C.save();
   const g = (v.gatilhos || []).map(gat).find(Boolean);
   const dica = g && C.TRIGGERS.find(t => t.label === g.nome)?.tip;
+  const fav = favoritas();
   const d = sheet(`<div class="dt-head"><h2>Registrado. Respire.</h2>${closeBtn}</div>
     <p>A vontade costuma vir em ondas e baixar em 15 a 20 minutos. Você não precisa decidir nada agora.</p>
+    <div class="vr-sos"><div class="vr-ring" id="vr-ring"><b id="vr-t">15:00</b><small id="vr-r"></small></div>
+      <button type="button" class="btn primary" id="vr-go">▶ Esperar a onda (15 min)</button></div>
     ${dica ? `<p class="vr-dica">${g.emoji} ${esc(dica)}</p>` : ''}
+    <div><span class="v-lbl">O que você vai tentar?</span><div class="vr-ests">${sugestoes(v).map(e => estBtn(e, v.estrategia)).join('')}</div>
+      <button type="button" class="linkish small" data-mais-est>Outras estratégias</button></div>
+    ${fav.length ? `<p class="vr-fav-line">🥤 Sem álcool: ${fav.map(b => `${b.emoji} ${esc(b.nome)}`).join(' · ')}</p>`
+      : '<button type="button" class="linkish small" data-vr-bebs>🥤 Ver alternativas sem álcool</button>'}
     <p class="muted small">Quando passar, conte como terminou:</p>
     ${desfechoBtns()}
     <button type="button" class="btn block" data-x>Depois eu conto</button>`, { cls: 'vr-sheet' });
   bindClose(d); bindDesfecho(d, v);
+  const marcar = id => { $$('[data-est]', d).forEach(x => x.classList.toggle('on', x.dataset.est === id)); v.estrategia = id; C.save(); };
+  const bindEst = () => $$('[data-est]', d).forEach(b => b.onclick = () => marcar(b.classList.contains('on') ? null : b.dataset.est));
+  bindEst();
+  $('[data-mais-est]', d).onclick = e => {
+    $('.vr-ests', d).innerHTML = estsAtivas().filter(x => x.id !== EST_ESPERAR).map(x => estBtn(x, v.estrategia)).join('');
+    e.currentTarget.remove(); bindEst();
+  };
+  $('[data-vr-bebs]', d)?.addEventListener('click', openBebidas);
+  // cronômetro: só roda enquanto a janela está aberta; o início fica guardado para continuar depois
+  const ring = $('#vr-ring', d), t = $('#vr-t', d), r = $('#vr-r', d), go = $('#vr-go', d);
+  let tick = null;
+  const draw = () => {
+    const x = sosDe(v);
+    go.hidden = !!x;
+    if (!x) { ring.className = 'vr-ring'; return false; }
+    const tot = x.min * 60000, el = Date.now() - x.start, rest = Math.max(0, tot - el);
+    ring.style.setProperty('--p', Math.min(1, el / tot).toFixed(4));
+    if (!rest) { t.textContent = '0:00'; r.textContent = 'A onda passou?'; ring.className = 'vr-ring fim'; return false; }
+    const sec = Math.ceil(rest / 1000);
+    t.textContent = `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
+    r.textContent = Math.floor(el / 1000) % 10 < 4 ? 'inspire…' : 'solte devagar…';
+    if (!ring.classList.contains('run')) { ring.style.animationDelay = `-${el % 10000}ms`; ring.className = 'vr-ring run'; }
+    return true;
+  };
+  const loop = () => {
+    clearInterval(tick);
+    if (draw()) tick = setInterval(() => { if (!draw()) { clearInterval(tick); try { navigator.vibrate?.([200, 100, 200]); } catch { } } }, 1000);
+  };
+  go.onclick = () => {
+    localStorage.setItem(SOS_KEY, JSON.stringify({ vid: v.id, start: Date.now(), min: 15 }));
+    if (!v.estrategia) { v.estrategia = EST_ESPERAR; C.save(); }
+    loop(); C.render();
+  };
+  loop();
+  d.addEventListener('close', () => clearInterval(tick));
+}
+/** Vontade em aberto: com cronômetro ligado volta ao apoio; senão pergunta como terminou. */
+function openPendente(id) {
+  const v = S().virVontades.find(x => x.id === id); if (!v) return;
+  if (sosDe(v)) openApoio(v); else openDesfecho(v);
 }
 function openDesfecho(v) {
   if (!v) return;
@@ -337,6 +489,7 @@ function bindDesfecho(d, v) {
     const res = b.dataset.res;
     d.close();
     if (res === 'resisti') {
+      fecharSos(v);
       Object.assign(v, { resultado: 'resisti', resolvidoEm: Date.now() }); C.save(); C.render();
       C.toast('💪 A vontade passou. Isso conta.');
       return;
@@ -398,7 +551,7 @@ function openConsumo({ logId = null, vontade = null, resultado = null } = {}) {
     const m = +chipVal(d, 'mood') || null, cur = st.moods.find(x => x.logId === l.id);
     if (m && cur) cur.mood = m;
     else if (m) st.moods.push({ id: C.uid(), itemId: it.id, logId: l.id, ts: Date.now(), mood: m });
-    if (vontade) Object.assign(vontade, { resultado: resultado || 'bebi', resolvidoEm: Date.now(), registroId: l.id });
+    if (vontade) { fecharSos(vontade); Object.assign(vontade, { resultado: resultado || 'bebi', resolvidoEm: Date.now(), registroId: l.id }); }
     d.close(); C.save(); C.render();
     if (!log) C.toast('Registrado. Amanhã é outro dia.');
   };
@@ -434,6 +587,120 @@ function openGatilhos() {
     else S().virGatilhos.push({ id: C.uid(), nome, emoji: f.emoji.value.trim() || '⚡', categoria: chipVal(d, 'cat') || 'outro', ativo: true, ordem: S().virGatilhos.length, createdAt: Date.now() });
     d.close(); C.save(); C.render(); openGatilhos();
   };
+}
+
+/* ================= Estratégias (gerenciar) ================= */
+function openEstrategias() {
+  if (ensureEstrategias()) C.save();
+  const d = sheet(`<div class="dt-head"><h2>Estratégias</h2>${closeBtn}</div>
+    <p class="muted small">O que fazer quando a vontade vier. As marcadas aparecem como sugestão; toque no nome para editar.</p>
+    <div class="vr-glist">${S().virEstrategias.slice().sort((a, b) => a.ordem - b.ordem).map(e => { const t = taxa(estStats(e.id));
+      return `<div class="vr-g"><input type="checkbox" data-ea="${e.id}" ${e.ativo ? 'checked' : ''} aria-label="Sugerir ${esc(e.titulo)}">
+        <button type="button" class="vr-g-t" data-ee="${e.id}">${tipoEmoji(e.tipo)} ${esc(e.titulo)}</button><small class="muted">${t || label(TIPOS, e.tipo).replace(/^\S+ /, '')}</small></div>`; }).join('')}</div>
+    <button type="button" class="btn block" data-new>＋ Nova estratégia</button>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  $$('[data-ea]', d).forEach(c => c.onchange = () => { est(c.dataset.ea).ativo = c.checked; C.save(); C.render(); });
+  $$('[data-ee]', d).forEach(b => b.onclick = () => { d.close(); openEstrategia(b.dataset.ee); });
+  $('[data-new]', d).onclick = () => { d.close(); openEstrategia(); };
+}
+function openEstrategia(id) {
+  if (ensureGatilhos()) C.save();
+  const e = id ? est(id) : null;
+  const d = sheet(`<div class="dt-head"><h2>${e ? 'Estratégia' : 'Nova estratégia'}</h2>${closeBtn}</div>
+    <form class="v-form" id="vr-ef">
+      <label>O que fazer<input name="titulo" maxlength="60" required value="${esc(e?.titulo || '')}" placeholder="Ex.: Tomar um banho"></label>
+      <div><span class="v-lbl">Tipo</span>${chipSel('tipo', TIPOS, e?.tipo || 'substituir')}</div>
+      <label>Como<input name="descricao" maxlength="200" value="${esc(e?.descricao || '')}" placeholder="opcional"></label>
+      <div><span class="v-lbl">Sugerir quando a vontade vier por</span>${gatChips(e?.gatilhos || [])}</div>
+      <div class="actions"><span class="grow"></span><button type="submit" class="btn primary">Salvar</button></div>
+    </form>`, { cls: 'vr-sheet' });
+  bindClose(d); bindChips(d); bindGatChips(d);
+  const f = $('#vr-ef', d);
+  f.onsubmit = ev => {
+    ev.preventDefault();
+    const data = { titulo: f.titulo.value.trim(), tipo: chipVal(d, 'tipo') || 'substituir', descricao: f.descricao.value.trim() || null, gatilhos: readGats(d) };
+    if (!data.titulo) return;
+    if (e) Object.assign(e, data);
+    else S().virEstrategias.push({ id: C.uid(), ...data, ativo: true, ordem: S().virEstrategias.length, createdAt: Date.now() });
+    d.close(); C.save(); C.render(); openEstrategias();
+  };
+}
+
+/* ================= Bebidas (catálogo) ================= */
+function bebInfo(b) {
+  if (b.tipo === 'sem_alcool') {
+    const alt = b.alternativaDe && bebida(b.alternativaDe);
+    return [alt ? `no lugar de ${alt.nome.toLowerCase()}` : '', b.preco ? brl(b.preco) : ''].filter(Boolean).join(' · ');
+  }
+  const ds = dosesDe(b);
+  return [b.ml ? `${num(b.ml)} ml` : '', b.teor ? `${num(b.teor)}%` : '', ds ? `≈ ${num(ds)} ${Math.round(ds * 10) === 10 ? 'dose' : 'doses'}` : '', b.preco ? brl(b.preco) : ''].filter(Boolean).join(' · ');
+}
+const bebRow = b => `<div class="vr-b"><button type="button" class="vr-b-n" data-be="${b.id}"><span class="vr-ic">${esc(b.emoji || '🥤')}</span>
+  <span><b>${esc(b.nome)}</b><small>${esc(bebInfo(b))}</small></span></button>
+  ${b.tipo === 'sem_alcool' ? `<button type="button" class="vr-fav ${b.favorita ? 'on' : ''}" data-bf="${b.id}" aria-pressed="${!!b.favorita}" aria-label="Favorita">${b.favorita ? '★' : '☆'}</button>` : ''}</div>`;
+function openBebidas() {
+  const all = bebidas();
+  const sem = all.filter(b => b.tipo === 'sem_alcool').sort((a, b) => b.favorita - a.favorita || a.ordem - b.ordem);
+  const alc = all.filter(b => b.tipo === 'alcoolica').sort((a, b) => a.ordem - b.ordem);
+  const d = sheet(`<div class="dt-head"><h2>🥤 Bebidas</h2>${closeBtn}</div>
+    <p class="muted small">Marque com ★ as alternativas que você gosta: elas aparecem na hora da vontade.</p>
+    <h3>Sem álcool</h3><div class="vr-blist">${sem.map(bebRow).join('')}</div>
+    <p class="muted small">Cervejas e vinhos “sem álcool” podem ter até 0,5% de álcool. Se a decisão é parar de vez, prefira os 0,0%.</p>
+    <h3>Com álcool · quanto vale em doses</h3><div class="vr-blist">${alc.map(bebRow).join('')}</div>
+    <p class="muted small">1 dose-padrão = 14 g de álcool puro.</p>
+    <button type="button" class="btn block" data-new>＋ Adicionar bebida</button>`, { cls: 'vr-sheet' });
+  bindClose(d);
+  $$('[data-bf]', d).forEach(b => b.onclick = () => {
+    const id = b.dataset.bf, rows = S().virBebidas, r = rows.find(x => x.id === id);
+    if (r) r.favorita = !r.favorita;
+    else { const { base, ordem, ...rest } = bebida(id); rows.push({ ...rest, favorita: true, createdAt: Date.now() }); }
+    const on = bebida(id).favorita;
+    b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; b.setAttribute('aria-pressed', on);
+    C.save(); C.render();
+  });
+  $$('[data-be]', d).forEach(b => b.onclick = () => { d.close(); openBebida(b.dataset.be); });
+  $('[data-new]', d).onclick = () => { d.close(); openBebida(); };
+}
+function openBebida(id) {
+  const b = id ? bebida(id) : null, row = id ? S().virBebidas.find(x => x.id === id) : null;
+  const alcs = bebidas().filter(x => x.tipo === 'alcoolica' && x.id !== id).map(x => [x.id, `${x.emoji || ''} ${x.nome}`.trim()]);
+  const d = sheet(`<div class="dt-head"><h2>${b ? 'Bebida' : 'Nova bebida'}</h2>${closeBtn}</div>
+    <form class="v-form" id="vr-bf">
+      <div class="row"><input name="emoji" maxlength="4" value="${esc(b?.emoji || '')}" placeholder="🥤" class="vr-gemoji" aria-label="Emoji">
+        <input name="nome" maxlength="50" required value="${esc(b?.nome || '')}" placeholder="Nome" class="grow" aria-label="Nome"></div>
+      <div><span class="v-lbl">Tipo</span>${chipSel('tipo', [['sem_alcool', 'Sem álcool'], ['alcoolica', 'Com álcool']], b?.tipo || 'sem_alcool')}</div>
+      <div class="row"><label class="grow">Volume (ml)<input type="number" name="ml" min="0" step="1" inputmode="numeric" value="${b?.ml ?? ''}"></label>
+        <label class="grow">Teor (%)<input type="number" name="teor" min="0" max="100" step="0.1" inputmode="decimal" value="${b?.teor ?? ''}"></label></div>
+      <label>Preço (R$)<input type="number" name="preco" min="0" step="0.01" inputmode="decimal" value="${b?.preco ?? ''}" placeholder="opcional"></label>
+      <div class="vr-alt"><span class="v-lbl">Substitui</span>${chipSel('alt', alcs, b?.alternativaDe)}</div>
+      <div class="actions">${b && !b.base ? '<button type="button" class="btn danger" data-del>Excluir</button>' : ''}
+        ${b?.base && row ? '<button type="button" class="btn" data-reset>Restaurar</button>' : ''}<span class="grow"></span>
+        <button type="submit" class="btn primary">Salvar</button></div>
+    </form>`, { cls: 'vr-sheet' });
+  bindClose(d); bindChips(d);
+  const f = $('#vr-bf', d), numOu = (v, max) => (v === '' ? null : Math.min(max, Math.max(0, +v)));
+  const altBox = $('.vr-alt', d), syncTipo = () => { altBox.hidden = chipVal(d, 'tipo') !== 'sem_alcool'; };
+  $$('[data-name=tipo] button', d).forEach(x => x.addEventListener('click', () => setTimeout(syncTipo)));
+  syncTipo();
+  f.onsubmit = e => {
+    e.preventDefault();
+    const tipo = chipVal(d, 'tipo') || 'sem_alcool';
+    const data = { nome: f.nome.value.trim(), emoji: f.emoji.value.trim() || null, tipo, ml: numOu(f.ml.value, 1e5), teor: numOu(f.teor.value, 100),
+      preco: numOu(f.preco.value, 1e6), alternativaDe: tipo === 'sem_alcool' ? chipVal(d, 'alt') || null : null };
+    if (!data.nome) return;
+    const rows = S().virBebidas;
+    if (row) Object.assign(row, data);
+    else if (b) rows.push({ id: b.id, ...data, favorita: !!b.favorita, createdAt: Date.now() });
+    else rows.push({ id: C.uid(), ...data, favorita: tipo === 'sem_alcool', createdAt: Date.now() });
+    d.close(); C.save(); C.render(); openBebidas();
+  };
+  const tirar = msg => {
+    const rows = S().virBebidas, i = rows.indexOf(row); rows.splice(i, 1);
+    d.close(); C.save(); C.render(); openBebidas();
+    C.toast(msg, () => { S().virBebidas.splice(i, 0, row); C.save(); C.render(); });
+  };
+  $('[data-del]', d)?.addEventListener('click', () => (row ? tirar('Bebida excluída') : null));
+  $('[data-reset]', d)?.addEventListener('click', () => tirar('Bebida restaurada'));
 }
 
 /* ================= Trocar hábito acompanhado ================= */

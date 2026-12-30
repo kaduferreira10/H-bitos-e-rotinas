@@ -1024,3 +1024,36 @@ body.cards-sem #virada-sem:not([hidden]) { display: block; }
 .vr-setup p { margin: 8px 0 12px; }
 .vr-gats .preset { font-size: 13px; padding: 6px 11px; }
 .vr-gats .preset.on, .vr-sheet .presets .preset.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+/* v0.33: VIRADA, substituição */
+.vr-sos { display: grid; justify-items: center; gap: 12px; margin: 4px 0 6px; }
+.vr-ring { --p: 0; position: relative; width: 156px; height: 156px; border-radius: 50%; display: grid; place-content: center; text-align: center;
+  background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.vr-ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(var(--primary) calc(var(--p) * 1turn), color-mix(in srgb, var(--text) 10%, transparent) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px)); mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px)); }
+.vr-ring b { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.vr-ring small { color: var(--muted); font-size: 13px; min-height: 1.2em; }
+.vr-ring.run { animation: vr-breath 10s ease-in-out infinite; }
+.vr-ring.fim { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.vr-ring.fim::before { background: var(--ok); }
+@keyframes vr-breath { 0% { transform: scale(.94); } 40% { transform: scale(1.04); } 100% { transform: scale(.94); } }
+@media (prefers-reduced-motion: reduce) { .vr-ring.run { animation: none; } }
+.vr-ests { display: grid; gap: 6px; margin-top: 4px; }
+.vr-est { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line, var(--surface-2)); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.vr-est b { font-size: 15px; }
+.vr-est small { color: var(--muted); font-size: 12.5px; }
+.vr-est small em { font-style: normal; color: var(--ok); }
+.vr-est.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface)); box-shadow: inset 0 0 0 1px var(--primary); }
+.vr-fav-line { font-size: 14px; margin: 0; }
+.vr-g-t { background: none; border: none; padding: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.vr-blist { display: grid; }
+.vr-b { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; border-bottom: 1px solid var(--line, var(--surface-2)); }
+.vr-b:last-child { border-bottom: none; }
+.vr-b-n { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; padding: 9px 0; background: none; border: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.vr-b-n b { display: block; font-size: 15px; }
+.vr-b-n small { display: block; color: var(--muted); font-size: 12.5px; }
+.vr-fav { width: 42px; height: 42px; border-radius: 50%; border: none; background: none; font-size: 22px; color: var(--muted); cursor: pointer; }
+.vr-fav.on { color: #f5b301; }
+.vr-sheet h3 { margin: 6px 0 0; font-size: 15px; }
+.vr-sem-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.vr-alt[hidden] { display: none; }

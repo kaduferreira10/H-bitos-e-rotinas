@@ -432,7 +432,7 @@ test('VIRADA: sem o SQL fica no aparelho; com o SQL sobe; aparelho novo recebe',
   assert.equal((await local(a)).virEpisodios.length, 1, 'e o aparelho guarda tudo');
   assert.match(await a.getAttribute('#sync-dot', 'title'), /falta rodar o SQL/);
   // "roda o SQL": tabelas passam a existir
-  await a.evaluate(() => { const d = JSON.parse(localStorage.getItem('MOCKDB')); d.hab_vir_gatilhos = []; d.hab_vir_vontades = []; d.hab_vir_episodios = []; localStorage.setItem('MOCKDB', JSON.stringify(d)); });
+  await a.evaluate(() => { const d = JSON.parse(localStorage.getItem('MOCKDB')); d.hab_vir_gatilhos = []; d.hab_vir_vontades = []; d.hab_vir_episodios = []; d.hab_vir_estrategias = []; d.hab_vir_bebidas = []; localStorage.setItem('MOCKDB', JSON.stringify(d)); });
   await a.reload();
   await waitFor(a, () => (JSON.parse(localStorage.getItem('MOCKDB')).hab_vir_episodios || []).length === 1);
   db = await cloudDb(a);
@@ -442,6 +442,8 @@ test('VIRADA: sem o SQL fica no aparelho; com o SQL sobe; aparelho novo recebe',
   assert.ok(db.hab_registros.some(r => r.id === ep.registro_id), 'episódio aponta para um registro que existe na nuvem');
   assert.equal(v.registro_id, ep.registro_id);
   assert.deepEqual(v.gatilho_ids, ['g-tedio']);
+  await waitFor(a, () => (JSON.parse(localStorage.getItem('MOCKDB')).hab_vir_estrategias || []).length === 8);
+  db = await cloudDb(a);
   noErrors(a); await a.ctx.close();
   const b = await open({ cloud: db, extra: VIR_ON });
   await waitFor(b, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').virEpisodios || []).length === 1);
@@ -450,6 +452,8 @@ test('VIRADA: sem o SQL fica no aparelho; com o SQL sobe; aparelho novo recebe',
   const st = await local(b);
   assert.equal(st.virGatilhos.length, 15, 'aparelho novo não duplica o catálogo');
   assert.equal((await cloudDb(b)).hab_vir_gatilhos.length, 15);
+  assert.equal(st.virEstrategias.length, 8, 'nem o de estratégias');
+  assert.equal((await cloudDb(b)).hab_vir_estrategias.length, 8);
   assert.match(await b.textContent('#virada'), /2 doses/);
   noErrors(b); await b.ctx.close();
 });
@@ -467,6 +471,130 @@ test('VIRADA: backup antigo (sem dados do Virada) continua sendo importado', asy
   assert.equal(st.logs.length, 2);
   fs.unlinkSync(tmp);
   noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: estratégias sugeridas pelo gatilho e taxa do que funciona', async () => {
+  const p = await open({ local: baseState(), extra: VIR_ON });
+  await novaVontade(p, { n: 7, gats: ['g-sozinho'] });
+  const sugest = await top(p).locator('.vr-ests [data-est]').evaluateAll(bs => bs.map(b => b.dataset.est));
+  assert.equal(sugest.length, 3);
+  assert.ok(['e-dar-uma-volta', 'e-falar-com-alguem'].includes(sugest[0]), 'a primeira sugestão é ligada ao gatilho "Sozinho": ' + sugest[0]);
+  assert.ok(!sugest.includes('e-esperar-a-onda-passar'), 'o cronômetro não aparece como sugestão repetida');
+  await top(p).locator('[data-est="e-falar-com-alguem"]').click();
+  await top(p).locator('[data-res=resisti]').click();
+  let st = await local(p);
+  assert.equal(st.virEstrategias.length, 8);
+  assert.equal(st.virVontades[0].estrategia, 'e-falar-com-alguem');
+  await p.click('#virada-hoje [data-vr-open]');
+  assert.match(await p.textContent('#virada'), /O que funciona.*Falar com alguém\s*1\/1/s);
+  // nova estratégia, ligada a um gatilho, é sugerida numa vontade com esse gatilho
+  await p.click('#virada [data-vr-ests]');
+  await top(p).locator('[data-new]').click();
+  await top(p).locator('input[name=titulo]').fill('Tomar um banho');
+  await top(p).locator('[data-g="g-calor-sede"]').click();
+  await top(p).locator('button[type=submit]').click();
+  await top(p).locator('[data-x]').first().click();
+  await p.click('#virada [data-vr-vontade]');
+  await top(p).locator('[data-g="g-calor-sede"]').click();
+  await top(p).locator('button[type=submit]').click();
+  assert.match(await top(p).locator('.vr-ests').textContent(), /Tomar um banho/, 'entra nas 3 sugestões');
+  // desligar uma estratégia tira das sugestões, sem apagar
+  await top(p).locator('[data-x]').last().click();
+  await p.click('#virada [data-vr-ests]');
+  await top(p).locator('[data-ea="e-agua-gelada-primeiro"]').uncheck();
+  st = await local(p);
+  assert.equal(st.virEstrategias.find(e => e.id === 'e-agua-gelada-primeiro').ativo, false);
+  assert.equal(st.virEstrategias.length, 9);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: cronômetro da onda continua depois de fechar e guarda a duração', async () => {
+  const p = await open({ local: baseState(), extra: VIR_ON });
+  await novaVontade(p, { n: 9, gats: [] });
+  assert.equal(await top(p).locator('#vr-t').textContent(), '15:00');
+  await top(p).locator('#vr-go').click();
+  await p.waitForTimeout(1300);
+  assert.match(await top(p).locator('#vr-t').textContent(), /^14:5\d$/);
+  assert.match(await top(p).locator('#vr-r').textContent(), /inspire|solte/);
+  let st = await local(p);
+  assert.equal(st.virVontades[0].estrategia, 'e-esperar-a-onda-passar', 'sem outra escolha, conta como "esperar a onda"');
+  await top(p).locator('[data-x]').last().click();
+  assert.match(await p.textContent('#virada-hoje .vr-pend'), /Cronômetro ligado/);
+  // 15 minutos depois (simulado): volta ao apoio com a pergunta
+  await p.evaluate(() => { const k = 'habitos-rotinas:virada-sos', x = JSON.parse(localStorage.getItem(k)); x.start -= 16 * 60000; localStorage.setItem(k, JSON.stringify(x)); });
+  await p.click('#virada-hoje [data-vr-pend]');
+  assert.equal(await top(p).locator('#vr-r').textContent(), 'A onda passou?');
+  await top(p).locator('[data-res=resisti]').click();
+  st = await local(p);
+  assert.equal(st.virVontades[0].resultado, 'resisti');
+  assert.equal(st.virVontades[0].duracaoMin, 16);
+  assert.equal(await p.evaluate(() => localStorage.getItem('habitos-rotinas:virada-sos')), null, 'cronômetro encerrado');
+  assert.equal(await p.locator('#virada-hoje .vr-pend').count(), 0);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: bebidas sem álcool favoritas, personalizadas e doses', async () => {
+  const p = await open({ local: baseState(), extra: VIR_ON });
+  await p.click('#virada-hoje [data-vr-open]');
+  await p.click('#virada [data-vr-bebs]');
+  assert.match(await top(p).locator('[data-be="b-cerveja-lata"]').textContent(), /350 ml · 5% · ≈ 1 dose/);
+  assert.match(await top(p).locator('[data-be="b-cerveja-600"]').textContent(), /≈ 1,7 doses/);
+  await top(p).locator('[data-bf="s-cerveja-zero"]').click();
+  assert.equal(await top(p).locator('[data-bf="s-cerveja-zero"]').textContent(), '★');
+  let st = await local(p);
+  assert.deepEqual(st.virBebidas.map(b => [b.id, b.favorita, b.alternativaDe]), [['s-cerveja-zero', true, 'b-cerveja-lata']], 'só a favorita vai para os dados; o resto do catálogo fica no app');
+  // personalizada
+  await top(p).locator('[data-new]').click();
+  await top(p).locator('input[name=nome]').fill('Soda italiana');
+  await top(p).locator('input[name=preco]').fill('12');
+  await top(p).locator('.v-chips[data-name=alt] [data-v="b-caipirinha"]').click();
+  await top(p).locator('button[type=submit]').click();
+  st = await local(p);
+  const soda = st.virBebidas.find(b => b.nome === 'Soda italiana');
+  assert.deepEqual([soda.tipo, soda.preco, soda.alternativaDe, soda.favorita], ['sem_alcool', 12, 'b-caipirinha', true]);
+  assert.match(await top(p).textContent(), /Soda italiana.*no lugar de caipirinha · R\$\s?12,00/s);
+  await top(p).locator('[data-x]').first().click();
+  assert.match(await p.textContent('#virada [data-vr-bebs]'), /Cerveja sem álcool, Soda italiana/);
+  // aparecem na hora da vontade
+  await p.click('#virada [data-vr-vontade]');
+  await top(p).locator('button[type=submit]').click();
+  assert.match(await top(p).locator('.vr-fav-line').textContent(), /Cerveja sem álcool · .*Soda italiana/);
+  await top(p).locator('[data-x]').last().click();
+  // desfavoritar uma do catálogo base e excluir a personalizada (com desfazer)
+  await p.click('#virada [data-vr-bebs]');
+  await top(p).locator('[data-bf="s-cerveja-zero"]').click();
+  await top(p).locator(`[data-be="${soda.id}"]`).click();
+  await top(p).locator('[data-del]').click();
+  st = await local(p);
+  assert.deepEqual(st.virBebidas.map(b => [b.id, b.favorita]), [['s-cerveja-zero', false]]);
+  await p.click('#toast .t-undo');
+  assert.equal((await local(p)).virBebidas.length, 2);
+  noErrors(p); await p.ctx.close();
+});
+
+test('VIRADA: estratégias e bebidas sobem para a nuvem depois do SQL', async () => {
+  const db = emptyDb(); db.hab_vir_gatilhos = []; db.hab_vir_vontades = []; db.hab_vir_episodios = []; db.hab_vir_estrategias = []; db.hab_vir_bebidas = [];
+  const a = await open({ local: baseState(), cloud: db, extra: VIR_ON });
+  await waitFor(a, () => JSON.parse(localStorage.getItem('MOCKDB')).hab_registros.length === 2);
+  await novaVontade(a, { gats: ['g-estresse'] });
+  await top(a).locator('[data-est="e-respirar-devagar"]').click();
+  await top(a).locator('[data-res=resisti]').click();
+  await a.click('#virada-hoje [data-vr-open]');
+  await a.click('#virada [data-vr-bebs]');
+  await top(a).locator('[data-bf="s-kombucha"]').click();
+  await waitFor(a, () => (JSON.parse(localStorage.getItem('MOCKDB')).hab_vir_bebidas || []).length === 1);
+  await waitFor(a, () => JSON.parse(localStorage.getItem('MOCKDB')).hab_vir_vontades.some(v => v.estrategia === 'e-respirar-devagar'));
+  const c = await cloudDb(a);
+  assert.equal(c.hab_vir_estrategias.length, 8);
+  assert.deepEqual(c.hab_vir_estrategias.find(e => e.id === 'e-respirar-devagar').gatilho_ids, ['g-estresse', 'g-ansiedade', 'g-raiva']);
+  assert.deepEqual([c.hab_vir_bebidas[0].id, c.hab_vir_bebidas[0].favorita, c.hab_vir_bebidas[0].tipo, c.hab_vir_bebidas[0].alternativa_de], ['s-kombucha', true, 'sem_alcool', 'b-espumante']);
+  noErrors(a); await a.ctx.close();
+  const b = await open({ cloud: c, extra: VIR_ON });
+  await waitFor(b, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').virBebidas || []).length === 1);
+  await b.click('#virada-hoje [data-vr-open]');
+  assert.match(await b.textContent('#virada'), /Respirar devagar\s*1\/1/);
+  assert.match(await b.textContent('#virada [data-vr-bebs]'), /Kombucha/);
+  noErrors(b); await b.ctx.close();
 });
 
 test('PWA: abre sem internet depois da primeira visita', async () => {

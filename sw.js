@@ -1,6 +1,6 @@
 // Cache para funcionar offline. Mude a versão ao publicar mudanças.
-const CACHE = 'habitos-v37';
-const FILES = ['./', 'index.html', 'styles.css?v=37', 'app.js?v=37', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=37', 'sync.js?v=37', 'vida.js?v=37', 'virada.js?v=37', 'config.js?v=37', 'vendor/neon.js?v=37'];
+const CACHE = 'habitos-v38';
+const FILES = ['./', 'index.html', 'styles.css?v=38', 'app.js?v=38', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'badge-96.png', 'theme.js?v=38', 'sync.js?v=38', 'vida.js?v=38', 'virada.js?v=38', 'config.js?v=38', 'vendor/neon.js?v=38'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
