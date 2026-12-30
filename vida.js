@@ -320,9 +320,11 @@ export function openObj(id, preset = {}) {
         <div class="v-add"><input data-snew placeholder="${et.length ? 'Próxima etapa' : 'Ex.: Escolher uma oportunidade'}" maxlength="120"><button type="button" class="btn" data-sadd>Adicionar</button></div></div>
       <div class="v-sec"><div class="v-sec-h"><b>Tarefas</b><button type="button" class="linkish" data-tnew>＋ Tarefa</button></div>
         <div class="tasks">${ts.map(t => taskRow(t, { showObj: false })).join('') || '<small class="muted">Nenhuma tarefa pendente ligada a esta meta.</small>'}</div></div>
-      <div class="v-sec"><div class="v-sec-h"><b>Hábitos que ajudam</b></div>
-        ${hs.map(h => `<div class="v-hab"><span>${h.emoji} ${esc(h.name)}</span><small class="muted">${C.streak(h) ? `🔥 ${C.streak(h)} dias` : ''}</small><button type="button" class="step-act" data-hun="${h.id}" aria-label="Desligar">✕</button></div>`).join('')}
-        ${free.length ? `<select data-hlink><option value="">＋ Ligar um hábito…</option>${free.map(i => `<option value="${i.id}">${i.emoji} ${esc(i.name)}</option>`).join('')}</select>` : ''}</div>`;
+      <div class="v-sec"><div class="v-sec-h"><b>Hábitos saudáveis</b></div>
+        ${hs.map(h => { const w = C.weekProg(h);
+          return `<div class="v-hab"><button type="button" class="v-hab-n" data-hedit="${h.id}"><span>${h.emoji} ${esc(h.name)}</span><small class="muted">${h.dias?.length ? C.daysText(h.dias) : 'todo dia'} · esta semana ${w.feitos}/${w.plano}${C.streak(h) > 1 ? ` · 🔥 ${C.streak(h)}` : ''}</small></button><button type="button" class="step-act" data-hun="${h.id}" aria-label="Desligar">✕</button></div>`; }).join('')}
+        <button type="button" class="btn block" data-hrep>${hs.length ? '＋ Outro hábito' : '🔁 Repetir isto'}</button>
+        ${free.length ? `<select data-hlink><option value="">＋ Ligar um hábito que já existe…</option>${free.map(i => `<option value="${i.id}">${i.emoji} ${esc(i.name)}</option>`).join('')}</select>` : ''}</div>`;
     bindTasks(d);
     $('[data-prog]', d)?.addEventListener('change', e => { o.progresso = +e.target.value; touch(o); C.save(); C.render(); live(); });
     $('[data-foco]', d).onchange = e => {
@@ -344,6 +346,8 @@ export function openObj(id, preset = {}) {
     $('[data-snew]', d).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
     $('[data-tnew]', d).onclick = () => openTask(null, { objId: o.id, prioridade: o.prioridade });
     $$('[data-hun]', d).forEach(b => b.onclick = () => { const it = S().items.find(i => i.id === b.dataset.hun); it.objId = null; C.save(); C.render(); live(); });
+    $('[data-hrep]', d).onclick = () => C.openItem(null, { emoji: area(o.area).e, name: o.titulo, kind: 'habito', objId: o.id, unit: 'vez', cost: 0, minutes: 0, health: 0 }, live);
+    $$('[data-hedit]', d).forEach(b => b.onclick = () => C.openItem(b.dataset.hedit, null, live));
     $('[data-hlink]', d)?.addEventListener('change', e => { const it = S().items.find(i => i.id === e.target.value); if (it) { it.objId = o.id; touch(o); C.save(); C.render(); live(); } });
   };
   live(); d.v_paint = live;
@@ -620,8 +624,6 @@ export function renderHoje() {
   const reaf = reafHoje();
   const foco = ordenadas(objs().filter(o => o.foco && ACTIVE(o))).slice(0, 3);
   const projetos = ordenadas(objs().filter(o => o.status === 'andamento' && !o.foco && etapasDe(o.id).length)).slice(0, 3);
-  const good = st.items.filter(i => i.kind === 'habito');
-  const doneToday = id => st.logs.some(l => l.itemId === id && ymd(l.ts) === today());
   const avisos = focoAvisos(md);
   const secIdent = SECOES.find(s => s.id === 'quero_ser');
 
@@ -658,22 +660,12 @@ export function renderHoje() {
     ${md.futuras || md.semData ? `<button type="button" class="linkish" data-alltasks>Ver todas as tarefas (${md.futuras + md.semData} para depois)</button>` : ''}
   </div>`;
   box.innerHTML = html;
-  // F. Hábitos de hoje
-  const hb = $('#hoje-habitos');
-  if (hb) {
-    hb.hidden = !good.length;
-    hb.innerHTML = `<div class="v-sec-h"><h2>Hábitos e rotina</h2><small class="muted">${good.filter(h => doneToday(h.id)).length}/${good.length}</small></div>
-      <div class="hab-row">${good.map(h => `<button type="button" class="hab ${doneToday(h.id) ? 'done' : ''}" style="--k:${C.cardColor(h)}" data-hab="${h.id}"><span>${h.emoji}</span><small>${esc(h.name)}</small>${doneToday(h.id) ? '<i>✓</i>' : ''}</button>`).join('')}</div>`;
-    $$('[data-hab]', hb).forEach(b => b.onclick = () => C.quickLog(b.dataset.hab));
-  }
-  // E. Projetos  + G. Evolução
+  // (os hábitos de hoje ficam numa lista só, desenhada pelo app.js em #routine)
+  // E. Projetos
   const pe = $('#hoje-extra');
   if (pe) {
-    const s = semanaDados();
-    pe.innerHTML = `${projetos.length ? `<div class="panel v-panel"><div class="v-sec-h"><h2>Projetos em andamento</h2></div><div class="objs">${projetos.map(o => objRow(o)).join('')}</div></div>` : ''}
-      <button type="button" class="week-line" data-goevo><span>Esta semana</span><span>${semanaResumo(s, true)}</span></button>`;
+    pe.innerHTML = projetos.length ? `<div class="panel v-panel"><div class="v-sec-h"><h2>Projetos em andamento</h2></div><div class="objs">${projetos.map(o => objRow(o)).join('')}</div></div>` : '';
     bindObjs(pe);
-    $('[data-goevo]', pe).onclick = () => { euTab = 'evolucao'; C.go('eu'); };
   }
   // ligações
   bindTasks(box); bindObjs(box);

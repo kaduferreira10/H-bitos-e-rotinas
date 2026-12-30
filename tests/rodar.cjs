@@ -631,6 +631,81 @@ test('identidade: cada pergunta fica no seu bloco, com o título da pergunta', a
   noErrors(p); await p.ctx.close();
 });
 
+// dia da semana de n dias atrás (negativo = no futuro)
+const wd = n => new Date(now - n * D).getDay();
+
+test('hábitos com dias: Hoje mostra só os do dia e a sequência não quebra fora do plano', async () => {
+  const st = baseState();
+  st.items[0].dias = [wd(0), wd(2), wd(4)].sort();                    // Exercício: hoje, anteontem e 4 dias atrás
+  st.items.push(item('l', '📚', 'Leitura', 'habito', { dias: [wd(-1)] })); // Leitura: só amanhã
+  st.logs = [st.logs[1], ...[2, 4].map(n => ({ id: 'e' + n, itemId: 'e', ts: now - n * D, qty: 1, cost: null, note: '' }))];
+  const p = await open({ local: st });
+  const rows = await p.locator('#routine [data-check]').evaluateAll(r => r.map(x => x.dataset.check));
+  assert.deepEqual(rows, ['e'], 'só o que está planejado para hoje');
+  assert.match(await p.innerText('#routine'), /Hábitos de hoje[\s\S]*0\/1[\s\S]*1 em outros dias/);
+  assert.match(await p.innerText('#routine [data-check=e]'), /🔥 2/, 'os dias fora do plano não quebram a sequência');
+  await p.click('#routine [data-check=e]');
+  assert.match(await p.innerText('#routine [data-check=e]'), /🔥 3/);
+  await view(p, 'cards');
+  assert.match(await p.innerText('#cards .card[data-id=l]'), /hoje não/);
+  noErrors(p); await p.ctx.close();
+});
+
+test('hábitos com dias: escolher no formulário; "todo dia" guarda vazio', async () => {
+  const p = await open({ local: baseState() });
+  await view(p, 'cards');
+  await p.click('#cards .card[data-id=e] .name');
+  await p.click('#btn-edit-item');
+  assert.equal(await p.locator('#item-days .day.on').count(), 7, 'sem dias escolhidos = todos');
+  await p.click('#dias-box [data-dias="[1,3,5]"]');
+  assert.equal(await p.innerText('#dias-txt'), 'segunda, quarta, sexta');
+  await p.click('#item-days [data-day="6"]');
+  await p.click('#btn-save-item');
+  let it = (await local(p)).items.find(i => i.id === 'e');
+  assert.deepEqual(it.dias, [1, 3, 5, 6]);
+  assert.match(await p.innerText('#cards .card[data-id=e]'), /segunda, quarta, sexta, sábado/);
+  await p.click('#cards .card[data-id=e] .name');
+  await p.click('#btn-edit-item');
+  await p.click('#dias-box [data-dias="[0,1,2,3,4,5,6]"]');
+  await p.click('#btn-save-item');
+  it = (await local(p)).items.find(i => i.id === 'e');
+  assert.equal(it.dias, null);
+  noErrors(p); await p.ctx.close();
+});
+
+test('meta: "Repetir isto" cria um hábito ligado, com os dias e a semana', async () => {
+  const st = baseState();
+  st.objetivos = [{ id: 'o1', titulo: 'Caminhar 5km', emoji: '🌱', area: 'saude', prioridade: 'alta', status: 'andamento', prazo: null, progresso: 0, foco: true, createdAt: now - 10 * D, atualizado: now }];
+  const p = await open({ local: st });
+  await view(p, 'metas');
+  await p.locator('#objs [data-oopen=o1]').click();
+  assert.match(await top(p).innerText(), /Hábitos saudáveis/);
+  await top(p).locator('[data-hrep]').click();
+  assert.equal(await p.inputValue('#form-item [name=name]'), 'Caminhar 5km');
+  await p.click('#dias-box [data-dias="[1,3,5]"]');
+  await p.click('#btn-save-item');
+  const it = (await local(p)).items.find(i => i.name === 'Caminhar 5km');
+  assert.deepEqual([it.kind, it.objId, it.dias], ['habito', 'o1', [1, 3, 5]]);
+  await waitFor(p, () => /esta semana/.test(document.querySelector('dialog.v-sheet[open]')?.innerText || ''));
+  assert.match(await top(p).innerText(), /Caminhar 5km\s*segunda, quarta, sexta · esta semana 0\/3/);
+  assert.match(await top(p).innerText(), /＋ Outro hábito/);
+  noErrors(p); await p.ctx.close();
+});
+
+test('hábitos com dias: os dias sobem para a nuvem e chegam no aparelho novo', async () => {
+  const st = baseState(); st.items[0].dias = [1, 3, 5];
+  const a = await open({ local: st, cloud: emptyDb() });
+  await waitFor(a, () => JSON.parse(localStorage.getItem('MOCKDB')).hab_cards.length === 2);
+  const c = await cloudDb(a);
+  assert.deepEqual(c.hab_cards.find(r => r.id === 'e').dias, [1, 3, 5]);
+  assert.equal(c.hab_cards.find(r => r.id === 'b').dias, null);
+  noErrors(a); await a.ctx.close();
+  const b = await open({ cloud: c });
+  await waitFor(b, () => (JSON.parse(localStorage.getItem('habitos-rotinas:v1') || '{}').items || []).length === 2);
+  assert.deepEqual((await local(b)).items.find(i => i.id === 'e').dias, [1, 3, 5]);
+  noErrors(b); await b.ctx.close();
+});
+
 test('PWA: abre sem internet depois da primeira visita', async () => {
   const p = await open({ local: baseState(), sw: true });
   await p.evaluate(() => navigator.serviceWorker.ready);

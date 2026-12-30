@@ -1,6 +1,6 @@
-import * as sync from './sync.js?v=42';
-import * as vida from './vida.js?v=42';
-import * as virada from './virada.js?v=42';
+import * as sync from './sync.js?v=43';
+import * as vida from './vida.js?v=43';
+import * as virada from './virada.js?v=43';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -183,8 +183,26 @@ function streak(it) {
   const days = new Set(logs.map(l => dayKey(l.ts)));
   let d = startOfDay(), n = 0;
   if (!days.has(dayKey(d))) d -= DAY; // ainda dá tempo de fazer hoje
-  while (days.has(dayKey(d))) { n++; d -= DAY; }
+  // dias fora do plano (ex.: terça, para quem caminha seg/qua/sex) não quebram a sequência
+  for (let i = 0; i < 3650; i++, d -= DAY) {
+    if (days.has(dayKey(d))) n++;
+    else if (planned(it, d)) break;
+  }
   return n;
+}
+/** O hábito está planejado para o dia? Sem dias escolhidos, é todo dia. */
+const planned = (it, t = Date.now()) => !it.dias?.length || it.dias.includes(new Date(t).getDay());
+const isGood = it => it.kind === 'habito' || it.kind === 'rotina';
+/** Semana atual (seg–dom): dias feitos e dias planejados. */
+function weekProg(it) {
+  const d0 = new Date(startOfDay()); d0.setDate(d0.getDate() - ((d0.getDay() + 6) % 7));
+  let feitos = 0, plano = 0;
+  for (let i = 0; i < 7; i++) {
+    const day = d0.getTime() + i * DAY;
+    if (planned(it, day)) plano++;
+    if (state.logs.some(l => l.itemId === it.id && l.ts >= day && l.ts < day + DAY)) feitos++;
+  }
+  return { feitos, plano };
 }
 
 let toastTimer;
@@ -241,7 +259,7 @@ $$('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.view));
 function render() {
   afterChange();
   document.body.classList.toggle('no-money', !moneyOn());
-  if (currentView === 'hoje') { vida.renderHoje(); renderRoutine(); renderReminderBanner(); $('#hab-box').hidden = $('#routine').hidden && $('#hoje-habitos').hidden; $('#hab-box').classList.toggle('both', !$('#routine').hidden && !$('#hoje-habitos').hidden); }
+  if (currentView === 'hoje') { vida.renderHoje(); renderRoutine(); renderReminderBanner(); }
   if (currentView === 'cards') { renderCards(); renderChallenges(); renderGoals(); }
   if (currentView === 'metas') vida.renderMetas();
   if (currentView === 'eu') vida.renderEu();
@@ -318,7 +336,7 @@ function renderCards() {
       <span class="emoji">${esc(it.emoji || '•')}</span>
       <div class="c-txt">
         <div class="name">${esc(it.name)}</div>
-        <div class="card-meta">${s > 0 ? `<span class="good">🔥 ${s} ${s === 1 ? 'dia' : 'dias'}</span>` : '<span>começar hoje</span>'}${doneToday && t.qty > 1 ? `<span>hoje: ${num(t.qty)} ${esc(it.unit)}</span>` : ''}${extra}</div>
+        <div class="card-meta">${s > 0 ? `<span class="good">🔥 ${s} ${s === 1 ? 'dia' : 'dias'}</span>` : `<span>${planned(it) ? 'começar hoje' : 'hoje não'}</span>`}${it.dias?.length ? `<span>${daysText(it.dias)}</span>` : ''}${doneToday && t.qty > 1 ? `<span>hoje: ${num(t.qty)} ${esc(it.unit)}</span>` : ''}${extra}</div>
       </div>
       <button class="plus" data-plus="${it.id}" aria-label="Registrar ${esc(it.name)}">${doneToday ? '✓' : '+1'}</button>
     </article>`;
@@ -621,7 +639,7 @@ function moodPanelHtml() {
 }
 
 /* ================= Checklist da rotina ================= */
-const routineItems = () => state.items.filter(i => i.kind === 'rotina').sort((a, b) => a.createdAt - b.createdAt);
+const routineItems = () => state.items.filter(i => isGood(i) && planned(i)).sort((a, b) => a.createdAt - b.createdAt);
 const doneOn = (id, day) => state.logs.some(l => l.itemId === id && l.ts >= day && l.ts < day + DAY);
 
 /** Dias seguidos com a rotina toda feita (hoje conta quando estiver completa). */
@@ -636,68 +654,37 @@ function routineStreak() {
 
 function renderRoutine() {
   const box = $('#routine'), items = routineItems(), today = startOfDay();
-  box.hidden = !state.items.length;
-  const sug = PRESETS.filter(p => p.kind === 'rotina' && !state.items.some(i => i.name.toLowerCase() === p.name.toLowerCase()));
-  const chips = () => `<div class="presets left">${sug.map(p => `<button type="button" class="preset good" data-rpre="${PRESETS.indexOf(p)}">${p.emoji} ${p.name}</button>`).join('')}
-    <button type="button" class="preset" id="routine-other">✏️ Outro…</button></div>`;
-  const bindChips = () => {
-    $$('[data-rpre]', box).forEach(b => b.onclick = () => { box.dataset.adding = '1'; addRoutineItem(PRESETS[+b.dataset.rpre]); });
-    $('#routine-other').onclick = () => openItem(null, { emoji: '✅', name: '', kind: 'rotina', unit: 'vez', cost: 0, minutes: 0, health: 0 });
-  };
-  if (!items.length && box.dataset.build !== '1') {
-    box.className = 'panel routine routine-cta';
-    box.innerHTML = '<button type="button" class="routine-start" id="routine-start">✅ <span>Montar uma rotina diária</span><small>Água, sono, remédio… um checklist simples</small></button>';
-    $('#routine-start').onclick = () => { box.dataset.build = '1'; renderRoutine(); };
+  const goods = state.items.filter(isGood);
+  box.hidden = false;
+  box.className = 'panel routine';
+  if (!goods.length) {
+    box.innerHTML = '<button type="button" class="routine-start" id="routine-start">🌱 <span>Criar um hábito saudável</span><small>Água, leitura, caminhada… todo dia ou nos dias que escolher</small></button>';
+    $('#routine-start').onclick = () => openItem(null, { kind: 'habito' });
     return;
   }
-  if (!items.length) {
-    box.className = 'panel routine';
-    box.innerHTML = `
-      <div class="routine-head"><h2>✅ Rotina diária</h2></div>
-      <p class="muted small" style="margin:6px 0 0">Monte seu checklist do dia. Toque para adicionar:</p>
-      ${chips()}`;
-    bindChips();
-    return;
-  }
-  const done = items.filter(i => doneOn(i.id, today)).length, all = done === items.length, st = routineStreak();
-  const collapsed = !box.dataset.adding && (all ? box.dataset.expanded !== '1' : box.dataset.shut === '1');
-  box.className = 'panel routine' + (all ? ' complete' : '') + (collapsed ? ' collapsed' : '');
-  const head = `
-    <button type="button" class="routine-head" id="routine-toggle" aria-expanded="${!collapsed}">
-      <h2>✅ Rotina de hoje</h2><b>${all ? '🎉 ' : ''}${done}/${items.length}</b><span class="chev" aria-hidden="true">›</span>
-    </button>
-    <div class="meter"><i style="width:${done / items.length * 100}%;background:var(--ok)"></i></div>`;
-  const bindToggle = () => $('#routine-toggle').onclick = () => {
-    if (all) box.dataset.expanded = collapsed ? '1' : ''; else box.dataset.shut = collapsed ? '' : '1';
-    renderRoutine();
-  };
-  if (collapsed) {
-    box.innerHTML = head + (all && st ? `<p class="routine-mini">🔥 ${st} dia${st === 1 ? '' : 's'} com a rotina completa</p>` : '');
-    bindToggle();
-    return;
-  }
-  box.innerHTML = `${head}
+  const done = items.filter(i => doneOn(i.id, today)).length, outros = goods.length - items.length;
+  box.className = 'panel routine' + (items.length && done === items.length ? ' complete' : '');
+  box.innerHTML = `
+    <div class="routine-head"><h2>Hábitos de hoje</h2>${items.length ? `<b>${done === items.length ? '🎉 ' : ''}${done}/${items.length}</b>` : ''}</div>
+    ${items.length ? `<div class="meter"><i style="width:${done / items.length * 100}%;background:var(--ok)"></i></div>` : '<p class="muted small">Nenhum hábito planejado para hoje.</p>'}
     ${items.map(i => {
-      const d = doneOn(i.id, today);
+      const d = doneOn(i.id, today), st = streak(i);
       return `<div class="check-row ${d ? 'done' : ''}" data-check="${i.id}" role="checkbox" aria-checked="${d}">
         <span class="box">✓</span>
-        <span class="label">${esc(i.emoji)} ${esc(i.name)}</span>
+        <span class="label">${esc(i.emoji)} ${esc(i.name)}${st > 1 ? ` <small class="streak">🔥 ${st}</small>` : ''}</span>
         <button type="button" class="linkish" data-open="${i.id}" aria-label="Detalhes">›</button>
       </div>`;
     }).join('')}
     <div class="routine-foot">
-      <span>${st ? `🔥 ${st} dia${st === 1 ? '' : 's'} com a rotina completa` : all ? '' : 'Complete tudo para começar uma sequência'}</span>
-      <button type="button" class="linkish" id="routine-add">${box.dataset.adding ? 'Pronto' : '＋ Adicionar'}</button>
-    </div>
-    ${box.dataset.adding ? chips() : ''}`;
-  bindToggle();
-  if (box.dataset.adding) bindChips();
+      <span>${outros ? `${outros} em outros dias` : ''}</span>
+      <button type="button" class="linkish" id="routine-add">＋ Hábito</button>
+    </div>`;
   $$('[data-check]', box).forEach(r => r.onclick = e => {
     if (e.target.closest('[data-open]')) return;
     toggleRoutine(r.dataset.check);
   });
   $$('[data-open]', box).forEach(b => b.onclick = () => openDetail(b.dataset.open));
-  $('#routine-add').onclick = () => { box.dataset.adding = box.dataset.adding ? '' : '1'; renderRoutine(); };
+  $('#routine-add').onclick = () => openItem(null, { kind: 'habito' });
 }
 
 function toggleRoutine(id) {
@@ -715,7 +702,7 @@ function toggleRoutine(id) {
   if (navigator.vibrate) navigator.vibrate(15);
   const items = routineItems();
   render();
-  if (items.every(i => doneOn(i.id, today))) celebrate('🎉 Rotina de hoje completa!');
+  if (items.length > 1 && items.every(i => doneOn(i.id, today))) celebrate('🎉 Hábitos de hoje completos!');
 }
 
 function addRoutineItem(p) {
@@ -767,6 +754,7 @@ function renderSwatches() {
 function updateItemForm() {
   const f = formItem, bad = KINDS[f.kind.value].bad, imp = f.impact.value;
   $('#harm-box').hidden = !bad;
+  $('#dias-box').hidden = bad;
   $('#impact-box').hidden = !bad;
   $('#impact-hint').hidden = !bad;
   $('#impact-hint').textContent = bad ? IMPACTS[imp].hint : '';
@@ -774,6 +762,10 @@ function updateItemForm() {
   $('#cost-label').hidden = bad && imp !== 'dinheiro';
   $('#minutes-label').hidden = bad && imp !== 'tempo';
   $('#amount-row').hidden = bad && (imp === 'saude' || imp === 'energia');
+  // hábitos bons: custo e tempo são raros, ficam em "Mais opções"
+  const row = $('#amount-row'), more = formItem.querySelector('details.more');
+  if (!bad && row.parentElement !== more) more.querySelector('summary').after(row);
+  if (bad && row.parentElement === more) $('#harm-box').before(row);
   $('#cost-label').firstChild.textContent = bad ? 'Quanto gasta por semana? (R$, estimativa)' : 'Custa por vez (R$)';
   $('#minutes-label').firstChild.textContent = bad ? 'Horas por semana (estimativa)' : 'Tempo por vez (min)';
   f.minutes.step = bad ? '0.5' : '1';
@@ -783,6 +775,18 @@ function updateItemForm() {
 $$('#form-item [name=impact]').forEach(r => r.onchange = updateItemForm);
 $$('#form-item [name=kind]').forEach(r => r.onchange = updateItemForm);
 
+let pickedDias = [0, 1, 2, 3, 4, 5, 6];
+function renderDias() {
+  const box = $('#item-days');
+  box.innerHTML = WEEKDAYS.map((d, i) => `<button type="button" class="day ${pickedDias.includes(i) ? 'on' : ''}" data-day="${i}" aria-label="${WEEKDAY_NAMES[i]}" aria-pressed="${pickedDias.includes(i)}">${d}</button>`).join('');
+  $('#dias-txt').textContent = pickedDias.length ? daysText(pickedDias) : 'escolha pelo menos um dia';
+  $$('[data-day]', box).forEach(b => b.onclick = () => {
+    const n = +b.dataset.day;
+    pickedDias = pickedDias.includes(n) ? pickedDias.filter(x => x !== n) : [...pickedDias, n].sort();
+    renderDias();
+  });
+  $$('[data-dias]', $('#dias-box')).forEach(b => b.onclick = () => { pickedDias = JSON.parse(b.dataset.dias); renderDias(); });
+}
 function fillItemForm(it) {
   const f = formItem;
   f.emoji.value = it.emoji || '⭐'; f.name.value = it.name || '';
@@ -801,11 +805,13 @@ function fillItemForm(it) {
   f.valor.innerHTML = '<option value="">Nenhum</option>' + vals.map(v => `<option>${esc(v)}</option>`).join('');
   f.valor.value = it.valor || '';
   f.level.value = it.level || 3; $('#level-out').value = f.level.value;
+  pickedDias = it.dias?.length ? [...it.dias] : [0, 1, 2, 3, 4, 5, 6]; renderDias();
   updateItemForm();
 }
 
-function openItem(id, preset) {
-  editingId = id || null;
+let preset_dlgParent = null; // quem abriu o formulário quer saber quando salvar (ex.: a meta)
+function openItem(id, preset, onSave = null) {
+  editingId = id || null; preset_dlgParent = onSave;
   const it = id ? item(id) : { emoji: '⭐', name: '', kind: 'habito', impact: 'dinheiro', level: 3, unit: 'vez', cost: 0, minutes: 0, health: 3, why: '', ...(preset || {}) };
   $('#dlg-item-title').textContent = id ? 'Editar card' : 'Novo card';
   $('#btn-save-item').textContent = id ? 'Salvar' : 'Criar';
@@ -817,9 +823,9 @@ function openItem(id, preset) {
   $('#btn-delete-item').hidden = !id;
   dlgItem.showModal();
 }
-const FAB = { hoje: ['Nova tarefa', () => vida.openTask()], metas: ['Nova meta', () => vida.openObj()], cards: ['Novo card', () => openItem()] };
+const FAB = { metas: ['Nova meta', () => vida.openObj()], cards: ['Novo card', () => openItem()] };
 $('#fab').onclick = () => FAB[currentView]?.[1]();
-$('#btn-new-goal').onclick = () => openGoal();
+$('#btn-new-goal').onclick = $('#goals-empty').onclick = () => openGoal();
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-preset]'); if (!b) return;
   const p = PRESETS[+b.dataset.preset];
@@ -837,9 +843,11 @@ formItem.onsubmit = e => {
     minutes: !bad ? parseFloat(f.minutes.value) || 0 : imp === 'tempo' ? (parseFloat(f.minutes.value) || 0) * 60 : 0,
     health: bad ? +f.health.value : 0,
     limit: null, why: f.why.value.trim(), objId: f.objId.value || null, valor: f.valor.value || null,
+    dias: !bad && pickedDias.length && pickedDias.length < 7 ? [...pickedDias].sort() : null,
   };
   if (editingId) Object.assign(item(editingId), data);
   else state.items.push({ id: uid(), createdAt: Date.now(), ...data });
+  if (preset_dlgParent) { const fn = preset_dlgParent; preset_dlgParent = null; setTimeout(fn, 0); }
   save(); render();
   if (!editingId) toast(!bad ? `${data.emoji} ${data.name} criado! Toque em +1 sempre que fizer.`
     : imp === 'dinheiro' ? `${data.emoji} ${data.name} criado! Toque em +R$ quando gastar.`
@@ -1450,6 +1458,7 @@ function renderGoals() {
   const active = state.goals.filter(g => !g.claimedAt).sort((a, b) => goalProgress(b).pct - goalProgress(a).pct);
   const claimed = state.goals.filter(g => g.claimedAt).sort((a, b) => b.claimedAt - a.claimedAt);
   $('#goals-empty').hidden = state.goals.length > 0;
+  $('.goals-head').hidden = !state.goals.length;
   $('#goals').innerHTML = active.map(g => {
     const p = goalProgress(g), it = g.itemId && item(g.itemId);
     return `
@@ -1705,11 +1714,13 @@ function renderChallenges() {
   const cur = state.challenges.filter(c => !c.endedAt && item(c.itemId) && seg(c)).sort((a, b) => b.startedAt - a.startedAt);
   const old = state.challenges.filter(c => c.endedAt && item(c.itemId) && seg(c)).sort((a, b) => b.endedAt - a.endedAt);
   const won = old.filter(c => chStatus(c).status === 'concluido').length;
+  if (!cur.length && !old.length) {
+    box.innerHTML = '<button type="button" class="id-line" data-ch-act="new"><span>🏁</span><b>Desafio</b><small>Um compromisso curto: 7, 21 ou 30 dias</small><i>＋</i></button>';
+    return;
+  }
   box.innerHTML = `
     <div class="ch-section-head"><h2>🏁 Desafios</h2><button type="button" class="btn" data-ch-act="new">＋ Novo desafio</button></div>
-    ${cur.length ? `<div class="list">${cur.map(chHtml).join('')}</div>`
-      : `<p class="muted ch-empty">Um desafio é um compromisso curto com você mesmo. Comece por um destes ou crie o seu:</p>
-        <div class="presets left">${CH_TPL.map((t, i) => (t.kind === 'habito') === (filter !== 'sem') ? `<button type="button" class="preset" data-chtpl="${i}">${t.emoji} ${t.days} dias ${t.kind === 'habito' ? 'de' : 'sem'} ${t.label}</button>` : '').join('')}</div>`}
+    ${cur.length ? `<div class="list">${cur.map(chHtml).join('')}</div>` : '<p class="muted ch-empty">Nenhum desafio em andamento.</p>'}
     ${old.length ? `<details class="ch-old"><summary>Desafios anteriores (${old.length}${won ? ` · ${won} concluído${won === 1 ? '' : 's'}` : ''})</summary>
       ${old.map(c => `<div class="log-row"><span>${esc(chTitle(c))}<br><small class="muted">${shortDate(c.startedAt)} → ${shortDate(c.endedAt)} · ${chResult(c)}</small></span></div>`).join('')}
     </details>` : ''}`;
@@ -2465,6 +2476,7 @@ virada.init({
 });
 vida.init({
   st: () => state, save, render, toast, uid, go, celebrate, quickLog, streak, cardColor, setCheckin, todayCheckin, MOODS,
+  openItem, weekProg, planned, daysText,
   chStatus, chTitle, renderReflections, allowWipe: () => sync.allowWipe(), renderEconomia: () => { renderForecast(); renderStats(); },
   revisaoExtra: ws => virada.revisaoHtml(ws), // VIRADA: relatório da semana (vazio se o módulo estiver desligado)
 });

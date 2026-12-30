@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=42">
-  <script src="theme.js?v=42"></script>
+  <link rel="stylesheet" href="styles.css?v=43">
+  <script src="theme.js?v=43"></script>
 </head>
 <body>
   <header class="topbar">
@@ -45,10 +45,7 @@
         <button class="banner-close" id="reminder-banner-close" aria-label="Fechar">✕</button>
       </div>
       <div id="hoje"></div>
-      <div class="panel v-panel hab-box" id="hab-box">
-        <div id="hoje-habitos" hidden></div>
-        <div class="panel routine" id="routine" hidden></div>
-      </div>
+      <div class="panel routine" id="routine" hidden></div>
       <div id="virada-hoje" hidden></div>
       <div id="hoje-extra"></div>
     </section>
@@ -73,10 +70,7 @@
       <div id="challenges" class="challenges"></div>
       <div class="v-sec-h goals-head"><h2 class="goals-title">🎁 Metas com recompensa</h2><button type="button" class="btn" id="btn-new-goal">＋ Nova</button></div>
       <div id="goals" class="list"></div>
-      <p class="empty" id="goals-empty" hidden>
-        Uma meta ligada a um hábito, com um presente para você no fim.<br>
-        Ex.: <em>30 treinos → 👟 tênis novo</em>.
-      </p>
+      <button type="button" class="id-line" id="goals-empty" hidden><span>🎁</span><b>Recompensa</b><small>Ex.: 30 treinos → 👟 tênis novo</small><i>＋</i></button>
       <div class="panel" id="achievements" hidden>
         <h2>🏆 Conquistas</h2>
         <div id="achievements-list"></div>
@@ -128,23 +122,20 @@
           <p class="muted small">Os lembretes chegam por volta do horário escolhido (podem atrasar alguns minutos).</p>
         </div>
       </div>
-      <div class="panel">
-        <h2>Exibição</h2>
-        <label class="v-toggle"><input type="checkbox" id="money-toggle"> 💰 Mostrar dinheiro e tempo gastos nos hábitos</label>
-        <p class="muted small">Opcional: útil se você quer ver quanto economiza ao reduzir algo.</p>
-      </div>
       <div class="panel" id="panel-modulos">
-        <h2>Módulos</h2>
+        <h2>Opções</h2>
         <label class="v-toggle"><input type="checkbox" id="virada-toggle"> 🔄 Virada</label>
-        <p class="muted small">Para mudar sua relação com a bebida: alternativas para cada gatilho e intervalos sem beber cada vez maiores. Aparece no Hoje e em Hábitos → Dias sem.</p>
+        <p class="muted small">Alternativas para cada gatilho e intervalos sem beber cada vez maiores.</p>
+        <label class="v-toggle"><input type="checkbox" id="money-toggle"> 💰 Mostrar dinheiro e tempo gastos</label>
+        <p class="muted small">Para ver quanto economiza ao reduzir algo.</p>
       </div>
-      <div class="panel">
-        <h2>Aparência</h2>
+      <details class="panel set-fold">
+        <summary><h2>Aparência</h2><span class="muted">tema e cor</span></summary>
         <h3>Tema</h3>
         <div class="themes" id="themes"></div>
         <h3>Cor de destaque</h3>
         <div class="accents" id="accents"></div>
-      </div>
+      </details>
       <div class="panel" id="panel-account" hidden>
         <h2>Conta e sincronização</h2>
         <p><span id="account-email"></span><br><small class="muted" id="sync-status"></small></p>
@@ -158,20 +149,20 @@
         <label class="btn block">⬆️ Importar backup
           <input type="file" id="input-import" accept="application/json" hidden>
         </label>
-        <p class="muted small" id="storage-info"></p>
-        <div id="auto-backups"></div>
         <div id="corrupt-box" hidden></div>
+        <details class="set-sub">
+          <summary>Cópias automáticas e espaço</summary>
+          <p class="muted small" id="storage-info"></p>
+          <div id="auto-backups"></div>
+          <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
+        </details>
       </div>
       <div class="panel" id="panel-lock">
         <h2>🔒 Bloqueio com PIN</h2>
         <p class="muted" id="lock-status"></p>
         <div id="lock-controls"></div>
       </div>
-      <div class="panel">
-        <h2>Zona de perigo</h2>
-        <button class="btn danger block" id="btn-reset">Apagar todos os dados</button>
-      </div>
-      <p class="muted center">Norte · v0.37</p>
+      <p class="muted center">Norte · v0.38</p>
     </section>
   </main>
 
@@ -205,8 +196,15 @@
         <label><input type="radio" name="kind" value="vicio"><span><b>🔴 Abandonar</b><small>quero parar</small></span></label>
         <label><input type="radio" name="kind" value="habito_ruim"><span><b>🟠 Reduzir</b><small>quero diminuir</small></span></label>
         <label><input type="radio" name="kind" value="habito" checked><span><b>🟢 Hábito</b><small>quero fazer mais</small></span></label>
-        <label><input type="radio" name="kind" value="rotina"><span><b>🔵 Rotina</b><small>quero fazer todo dia</small></span></label>
+        <label><input type="radio" name="kind" value="rotina"><span><b>🔵 Rotina</b><small>checklist do dia</small></span></label>
       </fieldset>
+
+      <div class="dias-box" id="dias-box">
+        <span class="v-lbl">Quando?</span>
+        <div class="presets left dias-pre"><button type="button" class="preset" data-dias="[0,1,2,3,4,5,6]">Todo dia</button><button type="button" class="preset" data-dias="[1,2,3,4,5]">Seg a sex</button><button type="button" class="preset" data-dias="[1,3,5]">Seg, qua, sex</button></div>
+        <div class="days" id="item-days"></div>
+        <small class="muted" id="dias-txt"></small>
+      </div>
 
       <fieldset class="choice impacts" id="impact-box">
         <legend>O que isso mais te tira?</legend>
@@ -231,20 +229,18 @@
         <label><input type="radio" name="health" value="5"><span>😵<small>muito</small></span></label>
       </fieldset>
 
-      <fieldset class="colors" id="color-box">
-        <legend>Cor do card</legend>
-        <div class="swatches" id="swatches"></div>
-      </fieldset>
-      <label><span id="why-label">Por que quer mudar? <small>(opcional — aparece no card)</small></span>
-        <input name="why" placeholder="Ex.: quero ter mais saúde e dinheiro">
-      </label>
-      <div class="row">
-        <label class="grow">Ajuda em qual meta?<select name="objId"></select></label>
-        <label class="grow">Ligado a qual valor?<select name="valor"></select></label>
-      </div>
+      <label class="grow">Ajuda em qual meta?<select name="objId"></select></label>
 
       <details class="more">
         <summary>Mais opções</summary>
+        <label><span id="why-label">Por que quer mudar? <small>(opcional — aparece no card)</small></span>
+          <input name="why" placeholder="Ex.: quero ter mais saúde e dinheiro">
+        </label>
+        <label>Ligado a qual valor?<select name="valor"></select></label>
+        <fieldset class="colors" id="color-box">
+          <legend>Cor do card</legend>
+          <div class="swatches" id="swatches"></div>
+        </fieldset>
         <label>Como você conta cada vez? <small>(ex.: lata, cigarro, aposta)</small>
           <input name="unit" placeholder="vez" value="vez">
         </label>
@@ -476,6 +472,6 @@
 
   <div class="toast" id="toast" popover="manual"></div>
 
-  <script type="module" src="app.js?v=42"></script>
+  <script type="module" src="app.js?v=43"></script>
 </body>
 </html>

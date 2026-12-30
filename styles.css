@@ -1130,3 +1130,23 @@ body.cards-sem #virada-sem:not([hidden]) { display: block; }
 .id-q-falta { display: grid; gap: 6px; margin: 14px 0 8px; }
 .id-q-add { text-align: left; background: none; border: 1.5px dashed color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 12px; padding: 9px 12px; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
 .id-q-lbl > span { font-weight: 650; font-size: 16px; color: var(--text); }
+
+/* v0.38: mais simples */
+.dias-box { display: grid; gap: 6px; }
+.dias-box .days { display: flex; gap: 6px; }
+.dias-pre { margin: 0; }
+.check-row .streak { color: var(--muted); font-size: 12px; font-weight: 500; }
+.v-hab-n { flex: 1; min-width: 0; display: grid; text-align: left; background: none; border: none; padding: 0; color: var(--text); font: inherit; cursor: pointer; }
+.v-hab-n small { font-size: 12px; }
+[data-hrep] { margin-top: 8px; }
+.set-fold > summary, .set-sub > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px; }
+.set-fold > summary::-webkit-details-marker, .set-sub > summary::-webkit-details-marker { display: none; }
+.set-fold > summary h2 { margin: 0; }
+.set-fold > summary::after, .set-sub > summary::after { content: '›'; margin-left: auto; color: var(--muted); font-size: 20px; transition: transform .2s; }
+.set-fold[open] > summary::after, .set-sub[open] > summary::after { transform: rotate(90deg); }
+.set-fold[open] > summary { margin-bottom: 10px; }
+.set-sub { margin-top: 12px; }
+.set-sub > summary { color: var(--muted); font-size: 14px; }
+.set-sub[open] > summary { margin-bottom: 8px; }
+.set-sub #btn-reset { margin-top: 12px; }
+#challenges .id-line, #goals-empty { margin-top: 4px; }
