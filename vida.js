@@ -686,3 +686,6 @@ export function renderHoje() {
 export function refreshSheets() { $$('dialog.v-sheet[open]').forEach(d => d.v_paint?.()); }
 
 export function init(ctx) { C = ctx; }
+
+/** Peças de interface compartilhadas com outros módulos (virada.js), sem duplicar código. */
+export const ui = { $, $$, esc, sheet, closeBtn, bindClose, chipSel, bindChips, chipVal, ymd, fmtDay, addDays };

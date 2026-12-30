@@ -2,7 +2,7 @@
 // O app continua salvando tudo no aparelho; este módulo compara o estado atual com
 // a última cópia confirmada no banco e envia só as diferenças. Sem internet, as
 // diferenças ficam esperando e são enviadas na próxima oportunidade.
-import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=36';
+import { NEON_AUTH_URL, NEON_DATA_API_URL } from './config.js?v=37';
 
 export const enabled = Boolean(NEON_AUTH_URL && NEON_DATA_API_URL);
 
@@ -91,6 +91,33 @@ const TABLES = {
     toRow: r => ({ id: r.id, semana: r.semana, respostas: r.respostas || {}, criado_em: iso(r.createdAt) }),
     fromRow: r => ({ id: r.id, semana: day(r.semana), respostas: r.respostas || {}, createdAt: Date.parse(r.criado_em) }),
   },
+  // VIRADA (virada.js). "parent": a linha só sobe depois que o pai existir no aparelho (evita erro de
+  // chave estrangeira e nunca trava o resto da sincronização); "nullParent": sobe sem a ligação.
+  virGatilhos: {
+    name: 'hab_vir_gatilhos',
+    optional: true,
+    toRow: g => ({ id: g.id, nome: g.nome, emoji: g.emoji || null, categoria: g.categoria || 'outro', ativo: g.ativo !== false, ordem: g.ordem || 0, criado_em: iso(g.createdAt) }),
+    fromRow: r => ({ id: r.id, nome: r.nome, emoji: r.emoji || '⚡', categoria: r.categoria || 'outro', ativo: r.ativo !== false, ordem: r.ordem || 0, createdAt: ms(r.criado_em) }),
+  },
+  virVontades: {
+    name: 'hab_vir_vontades',
+    optional: true,
+    parent: { key: 'items', field: 'itemId' },
+    nullParent: { key: 'logs', field: 'registroId', col: 'registro_id' },
+    toRow: v => ({ id: v.id, card_id: v.itemId, ts: iso(v.ts), intensidade: v.intensidade, gatilho_ids: v.gatilhos || [], local: v.local || null, companhia: v.companhia || null,
+      humor: v.humor ?? null, estrategia: v.estrategia || null, duracao_min: v.duracaoMin ?? null, resultado: v.resultado || null, resolvido_em: iso(v.resolvidoEm), registro_id: v.registroId || null, nota: v.nota || null }),
+    fromRow: r => ({ id: r.id, itemId: r.card_id, ts: Date.parse(r.ts), intensidade: r.intensidade, gatilhos: r.gatilho_ids || [], local: r.local || null, companhia: r.companhia || null,
+      humor: r.humor ?? null, estrategia: r.estrategia || null, duracaoMin: r.duracao_min ?? null, resultado: r.resultado || null, resolvidoEm: ms(r.resolvido_em), registroId: r.registro_id || null, nota: r.nota || null }),
+  },
+  virEpisodios: {
+    name: 'hab_vir_episodios',
+    optional: true,
+    parent: { key: 'logs', field: 'registroId' },
+    toRow: e => ({ id: e.id, registro_id: e.registroId, card_id: e.itemId, doses: e.doses ?? null, bebida: e.bebida || null, planejado: e.planejado ?? null,
+      vontade_antes: e.vontadeAntes ?? null, local: e.local || null, companhia: e.companhia || null, gatilho_ids: e.gatilhos || [], criado_em: iso(e.createdAt) }),
+    fromRow: r => ({ id: r.id, registroId: r.registro_id, itemId: r.card_id, doses: r.doses == null ? null : +r.doses, bebida: r.bebida || null, planejado: r.planejado ?? null,
+      vontadeAntes: r.vontade_antes ?? null, local: r.local || null, companhia: r.companhia || null, gatilhos: r.gatilho_ids || [], createdAt: ms(r.criado_em) }),
+  },
 };
 function iso(t) { return t == null ? null : new Date(t).toISOString(); }
 function ms(t) { return t == null ? null : Date.parse(t); }
@@ -110,8 +137,8 @@ const readPending = () => {
 const stripMissing = r => { const o = { ...r }; for (const c of missingCols) delete o[c]; return o; };
 const isMissing = e => e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|could not find the table/i.test(e.message || ''));
 // ordem de envio respeita as chaves estrangeiras
-const UPSERT_ORDER = ['objetivos', 'etapas', 'items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes'];
-const DELETE_ORDER = ['moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'etapas', 'items', 'objetivos'];
+const UPSERT_ORDER = ['objetivos', 'etapas', 'items', 'logs', 'moods', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios'];
+const DELETE_ORDER = ['virEpisodios', 'virVontades', 'virGatilhos', 'moods', 'logs', 'reflections', 'goals', 'reminders', 'challenges', 'ident', 'tarefas', 'revisoes', 'etapas', 'items', 'objetivos'];
 
 /** Termina quando a primeira leitura da nuvem acaba (para não mostrar as boas-vindas antes dos dados chegarem). */
 export let firstPull = Promise.resolve();
@@ -160,7 +187,7 @@ function status(kind, msg) { app?.onStatus?.(kind, msg); }
 
 async function getClient() {
   if (!client) {
-    const { createClient } = await import('./vendor/neon.js?v=36');
+    const { createClient } = await import('./vendor/neon.js?v=37');
     client = createClient({ auth: { url: NEON_AUTH_URL }, dataApi: { url: NEON_DATA_API_URL } });
   }
   return client;
@@ -275,6 +302,14 @@ async function push() {
     }
     wipeAllowed = false;
     const { ups, dels, count } = diff(snap, cur);
+    // linhas cujo "pai" ainda não existe: ficam no aparelho e são tentadas de novo depois
+    const held = {};
+    for (const key of UPSERT_ORDER) {
+      const par = TABLES[key].parent; if (!par || !ups[key].length) continue;
+      const ids = new Set((cur[par.key] || []).map(x => x.id));
+      const out = ups[key].filter(x => !ids.has(x[par.field]));
+      if (out.length) { held[key] = new Set(out.map(x => x.id)); ups[key] = ups[key].filter(x => ids.has(x[par.field])); }
+    }
     if (!count) { status('ok'); return; }
     status('sync', `Enviando ${count} alteração(ões)…`);
     const c = await getClient();
@@ -293,7 +328,9 @@ async function push() {
     }
     for (const key of UPSERT_ORDER) if (ups[key].length && !skipped.has(key)) {
       let error = null;
-      for (const part of chunks(ups[key].map(TABLES[key].toRow), UP_CHUNK)) {
+      const np = TABLES[key].nullParent, npIds = np && new Set((cur[np.key] || []).map(x => x.id));
+      const toRow = np ? x => ({ ...TABLES[key].toRow(x), [np.col]: x[np.field] && npIds.has(x[np.field]) ? x[np.field] : null }) : TABLES[key].toRow;
+      for (const part of chunks(ups[key].map(toRow), UP_CHUNK)) {
         let rows = key === 'items' ? part.map(stripMissing) : part;
         ({ error } = await c.from(TABLES[key].name).upsert(rows));
         while (error && key === 'items') {
@@ -314,6 +351,11 @@ async function push() {
       }
     }
     for (const key of skipped) cur[key] = snap[key] || []; // tenta de novo depois
+    for (const [key, ids] of Object.entries(held)) {
+      if (skipped.has(key)) continue;
+      const old = new Map((snap[key] || []).map(x => [x.id, x]));
+      cur[key] = cur[key].flatMap(x => (!ids.has(x.id) ? [x] : old.has(x.id) ? [old.get(x.id)] : []));
+    }
     writeSnap(cur);
     status('ok', skipped.size ? '☁️ Salvo na nuvem (algumas partes ainda só no aparelho: falta rodar o SQL novo no Neon)' : '');
   } catch (e) {

@@ -1,6 +1,6 @@
-import * as sync from './sync.js?v=36';
-import * as vida from './vida.js?v=36';
-import * as virada from './virada.js?v=36';
+import * as sync from './sync.js?v=37';
+import * as vida from './vida.js?v=37';
+import * as virada from './virada.js?v=37';
 
 /* ================= Dados ================= */
 const STORE_KEY = 'habitos-rotinas:v1';
@@ -18,7 +18,8 @@ const CORRUPT_KEY = 'habitos-rotinas:corrompido';     // cópia dos dados que n�
 const AUTO_PREFIX = 'habitos-rotinas:auto-';          // cópias automáticas diárias
 const SNAP_KEY = 'habitos-rotinas:snapshot';
 // ident, objetivos, etapas, tarefas e revisoes: identidade, metas, tarefas e revisões (vida.js)
-const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes'];
+// virGatilhos, virVontades e virEpisodios: módulo VIRADA (virada.js)
+const STATE_KEYS = ['items', 'logs', 'reflections', 'goals', 'reminders', 'moods', 'challenges', 'ident', 'objetivos', 'etapas', 'tarefas', 'revisoes', 'virGatilhos', 'virVontades', 'virEpisodios'];
 const emptyState = () => Object.fromEntries(STATE_KEYS.map(k => [k, []]));
 const normState = d => Object.fromEntries(STATE_KEYS.map(k => [k, Array.isArray(d?.[k]) ? d[k] : []]));
 let loadProblem = false;
@@ -221,7 +222,7 @@ function toast(msg, undo, extra) {
 }
 
 /* ================= Navegação ================= */
-const TITLES = { login: 'Norte', hoje: 'Hoje', cards: 'Hábitos', metas: 'Metas', eu: 'Eu', ajustes: 'Ajustes' };
+const TITLES = { login: 'Norte', hoje: 'Hoje', cards: 'Hábitos', metas: 'Metas', eu: 'Eu', ajustes: 'Ajustes', virada: 'Virada' };
 let currentView = 'hoje';
 function go(view) {
   currentView = view;
@@ -346,7 +347,7 @@ function quickLog(id) {
   if (navigator.vibrate) navigator.vibrate(15);
   if (dlgDetail.open) openDetail(id);
   if (imp) askMood(log); // a janela abre antes do aviso, para o "Desfazer" ficar visível
-  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgMood.open) dlgMood.close(); if (dlgDetail.open) openDetail(id); },
+  toast(`+1 ${it.unit} · ${it.name}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); virada.onLogsRemoved([log.id]); save(); render(); if (dlgMood.open) dlgMood.close(); if (dlgDetail.open) openDetail(id); },
     imp ? null : { label: '📅 Outro dia', fn: () => askWhen(log) });
   render(); // depois do aviso, para a comemoração de meta aparecer por cima
 }
@@ -432,7 +433,7 @@ formQuick.onsubmit = e => {
   if (mood) addLogMood(log, mood);
   save();
   if (navigator.vibrate) navigator.vibrate(15);
-  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado${whenSuffix(log.ts)}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); save(); render(); if (dlgDetail.open) openDetail(it.id); });
+  toast(`${it.emoji} ${money_ ? brl(v) : fmtMin(v)} registrado${whenSuffix(log.ts)}`, () => { state.logs = state.logs.filter(l => l !== log); removeLogMood(log.id); virada.onLogsRemoved([log.id]); save(); render(); if (dlgDetail.open) openDetail(it.id); });
   render();
   if (dlgDetail.open) openDetail(it.id);
 };
@@ -704,8 +705,9 @@ function toggleRoutine(id) {
   if (doneOn(id, today)) {
     const removed = state.logs.filter(l => l.itemId === id && l.ts >= today && l.ts < today + DAY);
     state.logs = state.logs.filter(l => !removed.includes(l));
+    const undoV = virada.onLogsRemoved(removed.map(l => l.id));
     save(); render();
-    toast(`${it.emoji} ${it.name} desmarcado`, () => { state.logs.push(...removed); save(); render(); });
+    toast(`${it.emoji} ${it.name} desmarcado`, () => { state.logs.push(...removed); undoV(); save(); render(); });
     return;
   }
   state.logs.push({ id: uid(), itemId: id, ts: Date.now(), qty: 1, cost: null, note: '' });
@@ -852,6 +854,7 @@ $('#btn-delete-item').onclick = () => {
   state.items = state.items.filter(i => i.id !== editingId);
   state.logs = state.logs.filter(l => l.itemId !== editingId);
   state.moods = state.moods.filter(m => m.itemId !== editingId);
+  virada.onItemRemoved(editingId);
   state.reflections.forEach(r => { if (r.itemId === editingId) r.itemId = null; });
   state.goals = state.goals.filter(g => g.itemId !== editingId);
   state.reminders = state.reminders.filter(r => remItem(r) !== editingId);
@@ -975,8 +978,9 @@ function openDetail(id) {
   if (isBad(it)) bindReduction(it); else bindCardRem(it);
   $$('[data-del-log]').forEach(b => b.onclick = () => {
     const log = state.logs.find(l => l.id === b.dataset.delLog), moods = state.moods.filter(m => m.logId === log.id);
-    state.logs = state.logs.filter(l => l !== log); state.moods = state.moods.filter(m => m.logId !== log.id); save(); render(); openDetail(id);
-    toast('Registro apagado', () => { state.logs.push(log); state.moods.push(...moods); save(); render(); openDetail(id); });
+    state.logs = state.logs.filter(l => l !== log); state.moods = state.moods.filter(m => m.logId !== log.id);
+    const undoV = virada.onLogsRemoved([log.id]); save(); render(); openDetail(id);
+    toast('Registro apagado', () => { state.logs.push(log); state.moods.push(...moods); undoV(); save(); render(); openDetail(id); });
   });
   if (!dlgDetail.open) dlgDetail.showModal();
 }
@@ -2454,7 +2458,10 @@ async function maybeWelcome() {
 }
 
 /* ================= Início ================= */
-virada.init({ st: () => state, save, render, toast, uid, go });
+virada.init({
+  st: () => state, save, render, toast, uid, go, view: () => currentView, streak, isBad, impactOf, cardColor, parseNote, buildNote, TRIGGERS, MOODS,
+  newBebida: () => openItem(null, PRESETS.find(p => p.name === 'Bebida alcoólica')),
+});
 vida.init({
   st: () => state, save, render, toast, uid, go, celebrate, quickLog, streak, cardColor, setCheckin, todayCheckin, MOODS,
   chStatus, chTitle, renderReflections, allowWipe: () => sync.allowWipe(), renderEconomia: () => { renderForecast(); renderStats(); },
